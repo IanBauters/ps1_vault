@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__APP_NAME__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101218" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Shared with Arca: same tokens, shell and components. */
+/* Layout: App Store–style shell — fixed sidebar, header with search, content + right rail. Collapses to a bottom tab bar on phones. */
+:root {
+  --ink: #000000;          /* primary text */
+  --muted: #88949d;        /* secondary text, icons */
+  --accent: #409cff;       /* actions, active nav */
+  --surface: #ffffff;      /* app surface */
+  --page: #eceef1;         /* behind the app window */
+  --tile: #f5f6f8;         /* category tiles, inputs */
+  --line: #eceef0;
+  --card: #ffffff;
+  --accent-soft: #eaf3ff;
+  --good: #1f9d55; --good-soft: #e6f6ec;
+  --warn: #b7791f; --warn-soft: #fdf3e2;
+  --bad: #d64545;  --bad-soft: #fdeaea;
+  --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.06);
+  --hero-ink: #ffffff;
+  --font: -apple-system, "SF Pro Display", "SF Pro Text", BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  --r-lg: 18px; --r-md: 12px; --r-sm: 9px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ink: #f3f5f7; --muted: #8e99a2; --accent: #409cff; --surface: #101218; --page: #07070f; --tile: #1a1d25;
+  --line: #22252e; --card: #161922; --accent-soft: #15253a; --good: #48c27a; --good-soft: #13281c;
+  --warn: #e0a84a; --warn-soft: #2b2212; --bad: #f06b6b; --bad-soft: #2e1515;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.35); color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --ink: #f3f5f7; --muted: #8e99a2; --accent: #409cff; --surface: #101218; --page: #07070f; --tile: #1a1d25;
+  --line: #22252e; --card: #161922; --accent-soft: #15253a; --good: #48c27a; --good-soft: #13281c;
+  --warn: #e0a84a; --warn-soft: #2b2212; --bad: #f06b6b; --bad-soft: #2e1515;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.35); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--surface); color: var(--ink); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.num { font-variant-numeric: tabular-nums; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* window */
+.app { display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; height: 100dvh; background: var(--surface); }
+/* Sidebar is exactly one window tall; only the content column scrolls, so the storage card and Log out stay at the bottom. */
+.side { height: 100%; }
+
+/* sidebar */
+.side { display: flex; flex-direction: column; gap: 6px; padding: 28px 14px 20px; border-right: 1px solid var(--line); min-height: 0; overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 26px; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.logo { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(160deg, #5fb3ff, #2f7cf6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.logo svg { width: 22px; height: 22px; stroke-width: 2; }
+.nav { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border: 0; background: none; border-radius: var(--r-sm); text-align: left; color: var(--ink); font-size: 15px; }
+.nav svg { color: var(--muted); }
+.nav:hover { background: var(--tile); }
+.nav.on { background: var(--accent); color: #fff; font-weight: 600; box-shadow: 0 6px 16px rgba(64,156,255,.35); }
+.nav.on svg { color: #fff; }
+.nav .badge { margin-left: auto; font-size: 12px; color: var(--muted); }
+.nav.on .badge { color: rgba(255,255,255,.85); }
+.side-spacer { flex: 1; min-height: 20px; }
+.store-card { border-radius: var(--r-md); padding: 18px 16px 16px; color: #fff; background: linear-gradient(150deg, #ff5e7e 0%, #d65ad1 55%, #8f6cf0 100%); display: grid; gap: 10px; }
+.store-card h4 { margin: 0; font-size: 20px; line-height: 1.15; font-weight: 600; letter-spacing: -.01em; }
+.store-card p { margin: 0; font-size: 12.5px; opacity: .9; }
+.bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,.3); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: #fff; border-radius: inherit; }
+.store-card button { border: 0; background: #fff; color: #111; border-radius: 99px; padding: 9px 14px; font-weight: 600; font-size: 13px; }
+.logout { margin-top: 14px; }
+
+/* main */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.head { display: flex; align-items: center; gap: 14px; padding: 30px 40px 22px; margin: 0 0 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 5; }
+.head h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.02em; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.back { border: 0; background: var(--tile); width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; }
+.sq { width: 44px; height: 44px; border-radius: 12px; border: 0; background: var(--tile); display: grid; place-items: center; color: var(--ink); position: relative; }
+.sq.primary { background: var(--accent); color: #fff; }
+.search { display: flex; align-items: center; gap: 10px; background: var(--tile); border-radius: 12px; padding: 0 14px; height: 44px; width: min(280px, 34vw); color: var(--muted); }
+.search input { border: 0; background: none; outline: none; flex: 1; min-width: 0; font-size: 15px; color: var(--ink); }
+.content { padding: 30px 40px 48px; }
+.demo-note { margin: 0 40px; margin-top: 18px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--ink); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+.demo-note svg { color: var(--accent); }
+
+/* overview */
+.ov { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 30px; align-items: start; }
+.hero { position: relative; border-radius: var(--r-lg); overflow: hidden; min-height: 320px; display: flex; flex-direction: column; justify-content: flex-end; color: var(--hero-ink); background: #0d1220; cursor: pointer; }
+.hero-art { position: absolute; inset: 0; background-size: cover; background-position: center; }
+.hero-art .glyph { position: absolute; right: 7%; top: 30px; width: 136px; height: 136px; border-radius: 34px; display: grid; place-items: center; font-size: 56px; font-weight: 700; color: #fff; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+.hero-info { position: relative; display: flex; align-items: flex-end; gap: 20px; padding: 22px 24px; background: linear-gradient(180deg, rgba(10,14,26,0), rgba(10,14,26,.78) 45%); }
+.hero-info > div { flex: 1; min-width: 0; }
+.eyebrow { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+.hero h2 { margin: 4px 0 6px; font-size: 25px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+.hero p { margin: 0; font-size: 13.5px; opacity: .85; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.btn { border: 0; border-radius: 99px; padding: 11px 22px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.btn:hover { filter: brightness(1.06); }
+.btn.ghost { background: var(--tile); color: var(--ink); }
+.btn.soft { background: var(--accent-soft); color: var(--accent); }
+.btn.danger { background: var(--bad-soft); color: var(--bad); }
+.btn.sm { padding: 7px 14px; font-size: 13px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.sec { margin-top: 34px; }
+.ov-main > .sec:first-child { margin-top: 0; }
+.sec-h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
+.sec-h h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.link { border: 0; background: none; color: var(--accent); font-size: 13.5px; padding: 0; }
+.ov-main { container-type: inline-size; min-width: 0; }
+.cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container (min-width: 740px) { .cats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Recently added: as many columns as fit, always exactly two rows (extra cards collapse into hidden rows). */
+.cards.recent { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); grid-template-rows: auto auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; padding: 4px; margin: -4px; }
+.cards.recent > .card { margin-bottom: 18px; }
+.cat { display: flex; align-items: center; gap: 10px; padding: 16px 14px; min-width: 0; border-radius: var(--r-md); border: 0; background: var(--tile); font-size: 14.5px; font-weight: 500; text-align: left; color: var(--ink); }
+.cat svg { color: var(--muted); width: 20px; height: 20px; }
+.cat .cn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat .pill { margin-left: auto; min-width: 24px; padding-inline: 7px; justify-content: center; }
+.cat:hover, .cat.on { background: var(--accent-soft); }
+.cat.on { color: var(--accent); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 18px; }
+.cards.row { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(190px, 212px); overflow-x: auto; padding: 4px 4px 18px; margin: -4px -4px -18px; scroll-snap-type: x mandatory; }
+.card { background: var(--card); border-radius: var(--r-md); padding: 14px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; cursor: pointer; scroll-snap-align: start; border: 1px solid transparent; transition: transform .15s ease; }
+.card:hover { transform: translateY(-2px); }
+.card .art { aspect-ratio: 1; width: 100%; max-width: 100%; border-radius: 12px; overflow: hidden; }
+.card h4 { margin: 2px 0 0; font-size: 15.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 13px; min-width: 0; }
+.card .meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 3px 10px; font-size: 12px; font-weight: 600; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.pill.grey { background: var(--tile); color: var(--muted); }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.panel { background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 20px; }
+.panel + .panel { margin-top: 20px; }
+.dgrid > .panel + .panel { margin-top: 0; }
+aside > .panel:first-child { margin-top: 0; }
+aside > .panel + .panel { margin-top: 20px; }
+.panel-h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.panel-h h3 { margin: 0; font-size: 18px; font-weight: 600; }
+.lrow { display: flex; align-items: center; gap: 12px; padding: 9px 0; cursor: pointer; }
+.lrow + .lrow { border-top: 1px solid var(--line); }
+.lrow .ic { width: 44px; height: 44px; border-radius: 11px; overflow: hidden; flex: none; }
+.lrow .tx { flex: 1; min-width: 0; }
+.lrow .tx b { display: block; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .tx span { color: var(--muted); font-size: 12.5px; }
+.lrow > .pill { min-width: 78px; justify-content: center; flex: none; }
+.health { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.stat { background: var(--tile); border-radius: var(--r-sm); padding: 12px; }
+.stat b { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 12px; color: var(--muted); }
+.progress { height: 6px; border-radius: 99px; background: var(--tile); overflow: hidden; margin: 10px 0 4px; }
+.progress > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .2s; }
+.hint { color: var(--muted); font-size: 12.5px; }
+
+/* icons */
+.ico { width: 100%; height: 100%; display: grid; place-items: center; color: #fff; font-weight: 700; letter-spacing: -.02em; position: relative; overflow: hidden; }
+.ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ico::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 80% at 20% 0%, rgba(255,255,255,.28), rgba(255,255,255,0) 55%); pointer-events: none; }
+.ico.has-img::after { display: none; }
+/* Uploaded icons keep their own shape (classic Mac OS X icons are rarely rounded squares):
+   no crop, no clip, transparency preserved, shadow follows the artwork's outline. */
+.ico.has-img { overflow: visible; background: none; }
+.ico.has-img img { object-fit: contain; filter: drop-shadow(0 2px 3px rgba(16,24,40,.22)); }
+:is(.card .art, .lrow .ic, .krow .ic, .dhead .big):has(> .ico.has-img) { border-radius: 0; overflow: visible; box-shadow: none; background: none; }
+.card .art:has(> .ico.has-img) { background: var(--tile); border-radius: 12px; padding: 14%; }
+.card .art:has(> .ico.has-img) img { filter: drop-shadow(0 6px 10px rgba(16,24,40,.25)); }
+
+/* library */
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 22px; }
+.chip { border: 0; border-radius: 99px; padding: 8px 14px; background: var(--tile); color: var(--ink); font-size: 13.5px; font-weight: 500; }
+.chip.on { background: var(--accent); color: #fff; }
+.sel { border: 0; border-radius: 99px; padding: 8px 14px; background: var(--tile); font-size: 13.5px; margin-left: auto; }
+
+/* detail */
+.dhead { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+.dhead .big { width: 120px; height: 120px; border-radius: 27px; overflow: hidden; box-shadow: var(--shadow); flex: none; font-size: 40px; }
+.dhead .who { flex: 1; min-width: 220px; }
+.dhead h2 { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+.dhead .sub { color: var(--muted); font-size: 15px; margin: 2px 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dactions { display: flex; gap: 10px; flex-wrap: wrap; }
+.dgrid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 30px; margin-top: 34px; align-items: start; }
+.ver { background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 18px 20px; }
+.ver + .ver { margin-top: 16px; }
+.ver-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ver-h h4 { margin: 0; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ver-h .tools { margin-left: auto; display: flex; gap: 4px; }
+.ibtn { border: 0; background: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--muted); }
+.ibtn:hover { background: var(--tile); color: var(--ink); }
+.ver .notes { margin: 8px 0 0; color: var(--muted); font-size: 13.5px; white-space: pre-wrap; }
+.files { margin-top: 14px; display: grid; gap: 8px; }
+.file { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; background: var(--tile); border-radius: var(--r-md); padding: 10px 12px; }
+.file .k { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--surface); color: var(--muted); }
+.file .n b { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .n span { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.file .acts { display: flex; gap: 4px; align-items: center; }
+.hash { border: 0; background: none; padding: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.hash:hover { color: var(--accent); }
+.empty-files { border: 1.5px dashed var(--line); border-radius: var(--r-md); padding: 16px; text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 14px; }
+.key { background: var(--tile); border-radius: var(--r-md); padding: 12px 14px; }
+.key + .key { margin-top: 10px; }
+.key-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.key-top b { font-size: 13.5px; }
+.key-val { font-family: var(--mono); font-size: 14px; margin: 8px 0 6px; word-break: break-all; letter-spacing: .02em; }
+.key-meta { color: var(--muted); font-size: 12px; }
+.compat { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; }
+.compat + .compat { border-top: 1px solid var(--line); }
+.compat b { font-weight: 500; font-size: 13.5px; }
+.compat span { display: block; color: var(--muted); font-size: 12px; }
+.about { color: var(--ink); font-size: 14px; white-space: pre-wrap; margin: 0; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-top: 12px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* keys list */
+.boot ol { margin: 0; padding-left: 18px; display: grid; gap: 10px; font-size: 13.5px; }
+.boot li::marker { color: var(--muted); }
+.cmd { display: flex; gap: 6px; align-items: flex-start; background: var(--tile); border-radius: 10px; padding: 8px 6px 8px 10px; margin-top: 6px; }
+.cmd code { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.cmd .ibtn { width: 28px; height: 28px; flex: none; }
+.incl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.incl .hint { margin-right: 2px; }
+.parent-link { border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 99px; padding: 5px 12px; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; margin-bottom: 10px; }
+.parent-link b { font-weight: 600; }
+.addons { padding-block: 8px; }
+.key.old { opacity: .7; }
+.key.hit { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.key-period { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; margin: 2px 0 6px; }
+.khist { margin-top: 12px; }
+.khist summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--accent); padding: 4px 0; }
+.khist[open] summary { margin-bottom: 10px; }
+.kwhen { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 10px; }
+.kwhen label { color: var(--muted); }
+.kwhen input { border: 1px solid transparent; background: var(--tile); border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+.kwhen input:focus { border-color: var(--accent); outline: none; }
+.ksrc { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; font-size: 13px; }
+.ksrc-top { display: flex; gap: 8px; align-items: flex-start; }
+.ksrc-top svg { color: var(--muted); margin-top: 2px; flex: none; }
+.ksrc-st { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ksrc-acts { display: flex; gap: 12px; align-items: center; }
+.ksrc > .link { text-align: left; font-size: 13px; }
+.pill.upd { background: var(--accent); color: #fff; }
+.upd-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
+.nav.on .upd-dot { background: #fff; }
+.upd-panel.avail { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent); }
+.upd-new { display: grid; gap: 2px; }
+.upd-new b { font-size: 15px; }
+.upd-notes { margin-top: 10px; font-size: 13px; }
+.upd-notes summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.upd-notes p { white-space: pre-wrap; margin: 8px 0 0; color: var(--ink); max-height: 220px; overflow-y: auto; }
+.upd-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+a.btn { text-decoration: none; }
+.ver.gap { padding: 12px 20px; box-shadow: none; background: transparent; border: 1.5px dashed var(--line); }
+.ver.gap h4 { font-size: 15px; color: var(--muted); }
+.ver.gap.wanted { border-color: var(--warn-soft); }
+.gap-note { min-width: 0; flex: 1 1 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver + .ver.gap, .ver.gap + .ver { margin-top: 12px; }
+.klist { display: grid; gap: 10px; }
+.krow { display: grid; grid-template-columns: 48px minmax(0, 1.2fr) minmax(0, 1.4fr) auto; gap: 16px; align-items: center; background: var(--card); box-shadow: var(--shadow); border-radius: var(--r-md); padding: 12px 14px; }
+.krow .ic { width: 48px; height: 48px; border-radius: 12px; overflow: hidden; cursor: pointer; }
+.krow .t b { display: block; font-weight: 600; }
+.krow .t span { color: var(--muted); font-size: 12.5px; }
+
+/* devices */
+.dcard { background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 18px; cursor: pointer; display: flex; gap: 14px; align-items: center; }
+.dcard .dk { width: 52px; height: 52px; border-radius: 13px; background: var(--tile); display: grid; place-items: center; color: var(--ink); }
+.dcard .dk svg { width: 26px; height: 26px; }
+.dcard b { display: block; font-size: 16px; font-weight: 600; }
+.dcard span { color: var(--muted); font-size: 13px; }
+
+/* settings */
+.set { display: grid; gap: 20px; max-width: 760px; }
+.seg { display: inline-flex; background: var(--tile); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 7px 16px; border-radius: 8px; font-size: 13.5px; }
+.seg button.on { background: var(--card); box-shadow: var(--shadow); font-weight: 600; }
+.set p { margin: 0 0 12px; color: var(--muted); max-width: 62ch; }
+
+/* empty state */
+.empty { text-align: center; padding: 50px 20px; border-radius: var(--r-lg); background: var(--tile); }
+.empty h3 { margin: 12px 0 6px; font-size: 20px; }
+.empty p { margin: 0 auto 18px; color: var(--muted); max-width: 46ch; }
+.empty .logo { margin: 0 auto; width: 56px; height: 56px; border-radius: 15px; }
+.empty .logo svg { width: 30px; height: 30px; }
+
+/* modal */
+.scrim { position: fixed; inset: 0; background: rgba(8,10,16,.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.modal { width: min(560px, 100%); max-height: 100%; overflow-y: auto; background: var(--surface); border-radius: 22px; box-shadow: 0 30px 80px rgba(0,0,0,.3); padding: 24px; }
+.modal h3 { margin: 0 0 4px; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.modal .lead { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.f { display: grid; gap: 6px; }
+.f.full { grid-column: 1 / -1; }
+.f label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.f input, .f select, .f textarea { border: 1px solid transparent; background: var(--tile); border-radius: 10px; padding: 10px 12px; font-size: 14.5px; outline: none; width: 100%; min-width: 0; }
+.f textarea { min-height: 84px; resize: vertical; }
+.f input:focus, .f select:focus, .f textarea:focus { border-color: var(--accent); }
+.f .mono-in { font-family: var(--mono); }
+.mfoot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 22px; flex-wrap: wrap; }
+.mfoot .left { margin-right: auto; }
+.drop { border: 1.5px dashed var(--muted); border-radius: var(--r-md); padding: 26px 16px; text-align: center; color: var(--muted); cursor: pointer; display: grid; gap: 6px; justify-items: center; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.drop b { color: var(--ink); }
+.picked { display: grid; gap: 6px; margin-top: 12px; }
+.picked div { display: flex; justify-content: space-between; gap: 10px; background: var(--tile); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+.picked div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tip { display: flex; gap: 10px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-top: 14px; }
+.tip svg { color: var(--accent); width: 16px; height: 16px; margin-top: 1px; }
+
+/* login */
+.login { height: 100%; display: grid; place-items: center; padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+.login form { width: min(380px, 100%); background: var(--surface); border-radius: 24px; padding: 32px; box-shadow: var(--shadow); display: grid; gap: 14px; text-align: center; }
+.login h2 { margin: 6px 0 0; font-size: 24px; }
+.login p { margin: 0 0 6px; color: var(--muted); }
+
+.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: #111; color: #fff; padding: 11px 18px; border-radius: 12px; font-size: 13.5px; z-index: 60; box-shadow: 0 10px 30px rgba(0,0,0,.25); max-width: calc(100% - 32px); }
+
+/* responsive */
+@media (max-width: 1180px) {
+  .ov, .dgrid { grid-template-columns: minmax(0, 1fr); }
+  .ov-rail { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .ov-rail .panel + .panel { margin-top: 0; }
+}
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .side { height: auto; }
+  .side { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; flex-direction: row; justify-content: space-around; padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); border-right: 0; border-top: 1px solid var(--line); background: var(--surface); overflow: visible; gap: 0; }
+  .brand, .side-spacer, .store-card, .logout { display: none; }
+  .nav { flex-direction: column; gap: 3px; padding: 6px 8px; font-size: 10.5px; flex: 1; align-items: center; text-align: center; }
+  .nav.on { background: none; color: var(--accent); box-shadow: none; }
+  .nav.on svg { color: var(--accent); }
+  .nav .badge { display: none; }
+  .main { padding-bottom: 76px; }
+  .head { padding: 18px max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px)); top: env(safe-area-inset-top, 0px); flex-wrap: wrap; }
+  .head h1 { font-size: 27px; }
+  .search { order: 5; width: 100%; }
+  .content { padding: 22px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); }
+  .demo-note { margin-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+  .ov-rail { grid-template-columns: minmax(0, 1fr); }
+  .hero-info { flex-direction: column; align-items: flex-start; }
+  .hero { min-height: 340px; }
+  .hero-art .glyph { width: 84px; height: 84px; font-size: 30px; border-radius: 20px; top: 20px; right: 20px; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .krow { grid-template-columns: 44px minmax(0, 1fr) auto; }
+  .krow .kv-col { grid-column: 1 / -1; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .dhead .big { width: 88px; height: 88px; border-radius: 20px; font-size: 30px; }
+  .dhead h2 { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---- vault additions (same tokens as Arca) ---- */
+.logo.disc { background: linear-gradient(160deg, #8f9bb3, #4d5870); }
+svg.i.fill { fill: currentColor; stroke: none; }
+.card .art.cover { background: var(--tile); border-radius: 12px; padding: 10%; display: grid; place-items: center; }
+.card .art.cover img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; filter: drop-shadow(0 6px 10px rgba(16,24,40,.25)); }
+.card .art.cover .ph { width: 72%; height: 72%; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 30px; font-weight: 700; }
+.lrow .ic.cover { background: var(--tile); border-radius: 11px; display: grid; place-items: center; overflow: hidden; }
+.lrow .ic.cover img { width: 100%; height: 100%; object-fit: cover; }
+.dhead .big.cover { border-radius: 14px; background: var(--tile); display: grid; place-items: center; }
+.dhead .big.cover img { width: 100%; height: 100%; object-fit: cover; }
+.ph-disc { width: 100%; height: 100%; display: grid; place-items: center; color: #fff; font-weight: 700; }
+.file .k.dl { background: var(--accent-soft); color: var(--accent); }
+.file .k svg { width: 20px; height: 20px; }
+.file.make .n span { color: var(--muted); }
+.mini-prog { height: 4px; border-radius: 99px; background: var(--surface); overflow: hidden; margin-top: 6px; width: 160px; max-width: 100%; }
+.mini-prog > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .3s; }
+.sub-h { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.thumb { border: 0; padding: 0; background: var(--tile); border-radius: 10px; aspect-ratio: 1; overflow: hidden; position: relative; display: grid; place-items: center; }
+.thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.thumb.disc { background: transparent; }
+.thumb .lbl { position: absolute; left: 6px; bottom: 6px; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: rgba(0,0,0,.55); color: #fff; }
+.thumb.more { color: var(--accent); font-weight: 600; font-size: 13px; background: var(--accent-soft); }
+.booklet-cover { width: 100%; aspect-ratio: 1; border-radius: var(--r-md); overflow: hidden; background: var(--tile); border: 0; padding: 0; display: block; margin-bottom: 12px; cursor: zoom-in; }
+.booklet-cover img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.panel .btn + .btn { margin-left: 6px; }
+.trk { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+.trk td { padding: 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.trk td:first-child { color: var(--muted); width: 26px; }
+.cond { display: grid; gap: 10px; }
+.cond .f { grid-template-columns: 1fr 150px; align-items: center; }
+.cond .f label { font-size: 13.5px; color: var(--ink); font-weight: 500; }
+.cond select { padding: 7px 10px; font-size: 13.5px; }
+.jobrow { padding: 8px 0; }
+.jobrow + .jobrow { border-top: 1px solid var(--line); }
+.jobrow b { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jobrow span { font-size: 12px; color: var(--muted); }
+.jobrow .progress { margin: 6px 0 0; }
+.inbox-row .ic { background: var(--tile); display: grid; place-items: center; color: var(--muted); }
+.viewer { position: fixed; inset: 0; z-index: 70; background: rgba(8,10,16,.92); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; flex-direction: column; color: #fff; }
+.viewer .vbar { display: flex; align-items: center; gap: 10px; padding: max(14px, env(safe-area-inset-top, 0px)) 18px 14px; }
+.viewer .vbar b { flex: 1; font-weight: 600; }
+.viewer .vbar .btn.ghost { background: rgba(255,255,255,.12); color: #fff; }
+.viewer .stage { flex: 1; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0 64px 24px; min-height: 0; }
+.viewer .stage img { max-height: 100%; max-width: 50%; object-fit: contain; border-radius: 4px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.viewer .stage.single img { max-width: 100%; }
+.viewer .nav-btn { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; }
+.viewer .nav-btn.prev { left: 12px; } .viewer .nav-btn.next { right: 12px; }
+@media (max-width: 860px) { .viewer .stage { padding: 0 8px 70px; } .viewer .stage img { max-width: 100%; } .viewer .nav-btn { top: auto; bottom: 16px; transform: none; } .cond .f { grid-template-columns: 1fr 130px; } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+/* ============ icons (Arca's set, plus a few for discs) ============ */
+const P = {
+  disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  library: '<path d="M4 5h4v14H4zM10 5h4v14h-4z"/><path d="m16 6 3.5-1 2.5 13.5-3.5 1z"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  next: '<path d="m9 18 6-6-6-6"/>',
+  edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  book: '<path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5z"/><path d="M12 6v13.5"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  zip: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M10 6h1M10 9h1M10 12h1M9.5 15h2v3h-2z"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  handheld: '<rect x="1.5" y="7" width="21" height="10" rx="5"/><rect x="7.5" y="9" width="9" height="6" rx="1"/><path d="M4 12h2M5 11v2"/><circle cx="19" cy="11" r=".6"/><circle cx="19.6" cy="13.2" r=".6"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+  castle: '<path d="M4 21V10l2-2 2 2v3h2V7l2-3 2 3v6h2v-3l2-2 2 2v11zM10 21v-4a2 2 0 0 1 4 0v4"/>',
+  lamp: '<path d="M9 21h6M12 17v4M8 3h8l2 8H6z"/><path d="M12 11v6"/>',
+  saber: '<path d="M4 20 15 9M15 9l5-5M7 15l2 2"/><path d="m3.5 18.5 2 2"/>',
+  heart: '<path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 5.5 5.5 5.5 0 0 1 21.5 12C19 16.5 12 21 12 21z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+};
+const DUCK = '<path d="M8.5,5A1.5,1.5 0 0,0 7,6.5A1.5,1.5 0 0,0 8.5,8A1.5,1.5 0 0,0 10,6.5A1.5,1.5 0 0,0 8.5,5M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14 22,12 22,12C22,12 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z"/>';
+const ic = (n, cls = 'i') => n === 'duck' ? `<svg class="${cls} fill" viewBox="0 0 24 24" aria-hidden="true">${DUCK}</svg>` : `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
+
+const APP_NAME = document.title;
+const FRANCHISES = [{ id: 'Disney', icon: 'castle', hue: 220 }, { id: 'Pixar', icon: 'lamp', hue: 35 }, { id: 'Star Wars', icon: 'saber', hue: 0 }];
+const REGIONS = ['PAL', 'NTSC-U', 'NTSC-J'];
+const CONDITIONS = ['', 'Mint', 'Very good', 'Good', 'Fair', 'Poor'];
+const KIND_LABEL = { front: 'Front', back: 'Back', spine: 'Spine', disc: 'Disc print', disc_bottom: 'Disc bottom', inlay: 'Inlay', booklet_page: 'Booklet page', other: 'Other' };
+const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'other'];
+const frOf = (id) => FRANCHISES.find(f => f.id === id) || FRANCHISES[0];
+
+/* ============ helpers ============ */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmtSize = (b) => { if (!b) return '0 B'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return (b / 1024 ** i).toFixed(i > 1 ? 1 : 0) + ' ' + u[i]; };
+const fmtDate = (d) => { if (!d) return ''; const x = new Date(d.length === 10 ? d + 'T00:00:00' : d.replace(' ', 'T') + (d.includes('Z') || d.includes('T') ? '' : 'Z')); return isNaN(x) ? d : x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const ago = (d) => { if (!d) return 'never'; const t = new Date(d.includes('T') ? d : d.replace(' ', 'T') + 'Z'); const s = (Date.now() - t) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) { const h = Math.round(s / 3600); return h + (h === 1 ? ' hour ago' : ' hours ago'); } const days = Math.round(s / 86400); return days === 1 ? 'yesterday' : days + ' days ago'; };
+function hashHue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+function initials(n) { const w = String(n).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => !/^(the|of|and|a)$/i.test(w)).filter(Boolean); return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase(); }
+function gradFor(name, franchise) { const h = (frOf(franchise).hue + hashHue(name) % 50 - 25 + 360) % 360; return `linear-gradient(150deg, hsl(${h} 70% 58%), hsl(${(h + 28) % 360} 65% 40%))`; }
+const edName = (e) => [e.region, e.label].filter(Boolean).join(' · ') || 'Edition';
+function coverHTML(g, size = 'card') {
+  if (g.cover) return `<img src="${esc(g.cover)}" alt="" loading="lazy">`;
+  const fs = size === 'lg' ? '' : size === 'card' ? 'font-size:44px' : 'font-size:16px';
+  return `<div class="ico" style="background:${gradFor(g.title, g.franchise)};${fs}">${esc(initials(g.title))}</div>`;
+}
+function toast(msg) { document.querySelectorAll('.toast').forEach(t => t.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
+async function copyText(text, label = 'Copied') { try { await navigator.clipboard.writeText(text); toast(label); } catch { toast('Copy failed'); } }
+async function api(method, url, body) {
+  const r = await fetch(url, { method, credentials: 'same-origin', headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+  if (r.status === 401 && !url.endsWith('api/login')) { renderLogin(); throw new Error('Sign in first'); }
+  const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+  if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
+  return data;
+}
+function uploadForm(url, form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', url);
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    x.onload = () => { let d = null; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(new Error(d?.error || `Upload failed (${x.status})`)); };
+    x.onerror = () => reject(new Error('Upload failed. Check the connection to the NAS.'));
+    x.send(form);
+  });
+}
+const store = { get: (k, d) => { try { return localStorage.getItem('vault.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('vault.' + k, v); } catch {} } };
+
+/* ============ state & shell ============ */
+const S = { route: { v: 'overview' }, filter: { franchise: '', region: '' }, search: '', auth: false, game: null, edition: {}, jobs: [], watch: new Map() };
+const NAV = [
+  { v: 'overview', label: 'Overview', icon: 'grid' },
+  { v: 'library', label: 'Library', icon: 'library' },
+  { v: 'import', label: 'Import', icon: 'inbox' },
+  { v: 'settings', label: 'Settings', icon: 'gear' },
+];
+
+function shell() {
+  $('#root').innerHTML = `
+  <div class="app">
+    <nav class="side" aria-label="Main">
+      <div class="brand"><span class="logo">${ic('disc')}</span>${esc(APP_NAME)}</div>
+      ${NAV.map(n => `<button class="nav" data-act="go" data-v="${n.v}" id="nav-${n.v}">${ic(n.icon)}<span>${n.label}</span><span class="badge num" id="badge-${n.v}"></span></button>`).join('')}
+      <div class="side-spacer"></div>
+      <div class="store-card" id="storeCard"></div>
+      ${S.auth ? `<button class="nav logout" data-act="logout">${ic('logout')}<span>Log out</span></button>` : ''}
+    </nav>
+    <main class="main" id="main">
+      <header class="head">
+        <button class="back" id="backBtn" data-act="back" aria-label="Back" hidden>${ic('back')}</button>
+        <h1 id="title">Overview</h1>
+        <button class="sq primary" data-act="new-game" aria-label="Add game" title="Add game">${ic('plus')}</button>
+        <label class="search">${ic('search')}<input id="search" type="search" placeholder="Search titles, serials, barcodes" autocomplete="off" aria-label="Search the vault"></label>
+      </header>
+      <div class="content" id="view"></div>
+    </main>
+  </div>`;
+  $('#search').addEventListener('input', (e) => {
+    S.search = e.target.value;
+    clearTimeout(S._st);
+    S._st = setTimeout(() => { if (S.route.v !== 'library') go('library'); else render(); }, 180);
+  });
+}
+
+async function refreshChrome() {
+  try {
+    const s = await api('GET', 'api/stats'); S.stats = s;
+    $('#badge-library').textContent = s.games || '';
+    const active = S.jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
+    $('#badge-import').textContent = active ? `${active} busy` : '';
+    const used = s.disk ? s.disk.total - s.disk.free : 0;
+    const pct = s.disk ? Math.round(used / s.disk.total * 100) : 0;
+    $('#storeCard').innerHTML = `
+      <h4>${fmtSize(s.size)}<br>safely archived</h4>
+      <p class="num">${s.discs} disc${s.discs === 1 ? '' : 's'} across ${s.editions} edition${s.editions === 1 ? '' : 's'}${s.disk ? ` · ${fmtSize(s.disk.free)} free on the volume` : ''}</p>
+      ${s.disk ? `<div class="bar" title="${pct}% of volume used"><i style="width:${pct}%"></i></div>` : ''}`;
+  } catch {}
+}
+
+/* background jobs: imports, PSP/DuckStation files, checks */
+async function pollJobs() {
+  clearTimeout(S._jp);
+  try { S.jobs = await api('GET', 'api/jobs'); } catch { S._jp = setTimeout(pollJobs, 5000); return; }
+  for (const [id, fn] of S.watch) { const j = S.jobs.find(x => x.id === id); if (j) fn(j); if (j && (j.status === 'done' || j.status === 'failed')) S.watch.delete(id); }
+  const active = S.jobs.some(j => j.status === 'queued' || j.status === 'running');
+  const b = $('#badge-import'); if (b) b.textContent = active ? `${S.jobs.filter(j => j.status === 'queued' || j.status === 'running').length} busy` : '';
+  if ($('#jobsBox')) $('#jobsBox').innerHTML = jobsHTML(S.route.v === 'import' ? S.jobs.filter(j => j.kind === 'import') : S.jobs.filter(j => j.status !== 'done' || j.kind === 'import').slice(0, 6));
+  S._jp = setTimeout(pollJobs, active ? 1000 : 6000);
+}
+function watchJob(id, fn) { S.watch.set(id, fn); clearTimeout(S._jp); S._jp = setTimeout(pollJobs, 400); }
+function jobsHTML(list) {
+  if (!list.length) return '<p class="hint" style="margin:0">Nothing running.</p>';
+  return list.map(j => {
+    const r = j.result;
+    const parts = [];
+    if (j.kind === 'import' && r) {
+      if (r.discs?.length) parts.push(`${r.discs.length} disc${r.discs.length > 1 ? 's' : ''}${r.discs.some(d => d.verified) ? ' (verified)' : ''}`);
+      if (r.scans) parts.push(`${r.scans} scan${r.scans > 1 ? 's' : ''}`);
+      if (r.booklet) parts.push(`${r.booklet} booklet pages`);
+    }
+    const pill = j.status === 'failed' ? '<span class="pill bad">Failed</span>' : j.status === 'done' ? '<span class="pill good">Done</span>' : j.status === 'queued' ? '<span class="pill grey">Waiting</span>' : `<span class="pill num">${Math.round(j.progress * 100)}%</span>`;
+    return `<div class="jobrow"><div style="display:flex;gap:10px;align-items:center"><div style="flex:1;min-width:0"><b>${esc(j.title.replace(/ \(\d{10,}\)$/, ''))}</b>
+      <span>${j.status === 'done' ? (parts.join(', ') || (j.kind === 'import' ? 'Nothing new' : 'Ready')) : esc(j.message || '')}</span></div>${pill}</div>
+      ${j.status === 'running' ? `<div class="progress"><i style="width:${Math.round(j.progress * 100)}%"></i></div>` : ''}
+      ${r?.skipped?.length ? `<span style="color:var(--warn)">Skipped: ${r.skipped.map(esc).join('; ')}</span>` : ''}
+      ${r?.gameId && j.status === 'done' ? `<button class="link" data-act="open-game" data-id="${r.gameId}">Open game</button>` : ''}</div>`;
+  }).join('');
+}
+
+function go(v, params = {}) {
+  S.route = { v, ...params };
+  const h = v + (params.id ? '/' + params.id : '');
+  if (location.hash.slice(1) !== h) history.pushState(null, '', '#' + h);
+  render();
+}
+async function render() {
+  NAV.forEach(n => $('#nav-' + n.v)?.classList.toggle('on', n.v === S.route.v || (S.route.v === 'game' && n.v === 'library')));
+  $('#backBtn').hidden = S.route.v !== 'game';
+  const view = $('#view');
+  try {
+    const fn = Views[S.route.v] || Views.overview;
+    view.innerHTML = await fn();
+    Views['after_' + S.route.v]?.();
+  } catch (e) {
+    if (e.message === 'Sign in first') return;
+    view.innerHTML = `<div class="empty"><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="btn" data-act="go" data-v="overview">Back to Overview</button></div>`;
+  }
+}
+const setTitle = (t) => { $('#title').textContent = t; document.title = t === 'Overview' ? APP_NAME : `${t} · ${APP_NAME}`; };
+
+/* ============ views ============ */
+function gameCard(g) {
+  const pill = !g.owned ? '<span class="pill warn">Wanted</span>' : g.discs ? (g.verified ? `<span class="pill good">${ic('check', 'i" style="width:12px;height:12px')}${g.discs > 1 ? g.discs + ' discs' : 'Verified'}</span>` : `<span class="pill">${g.discs > 1 ? g.discs + ' discs' : 'Ripped'}</span>`) : '<span class="pill grey">Not ripped</span>';
+  return `<article class="card" data-act="open-game" data-id="${g.id}" tabindex="0">
+    <div class="art ${g.cover ? 'cover' : ''}">${coverHTML(g)}</div>
+    <h4>${esc(g.title)}</h4>
+    <div class="meta"><span>${esc(g.franchise || 'Disney')}</span>${pill}</div>
+  </article>`;
+}
+function verifyBox(s) {
+  if (s.verify_running) { const pct = Math.round((s.verify_running.progress || 0) * 100); return `<div class="progress"><i style="width:${pct}%"></i></div><p class="hint num">${esc(s.verify_running.message || 'Checking…')}</p>`; }
+  const v = s.last_verify;
+  const bad = v?.bad?.length ? `<div style="margin-bottom:10px">${v.bad.map(b => `<div class="compat"><div><b>Disc ${b.dumpId}</b><span>${esc(b.problems.join(', '))}</span></div><span class="pill bad">Changed</span></div>`).join('')}</div>` : '';
+  return `${bad}<button class="btn soft sm" data-act="verify" style="width:100%;justify-content:center">${ic('shield')} Verify all discs</button><p class="hint" style="margin:8px 0 0;text-align:center">Last check ${ago(v?.at)}</p>`;
+}
+
+const Views = {
+  async overview() {
+    setTitle('Overview');
+    const [games, s] = await Promise.all([api('GET', 'api/games'), api('GET', 'api/stats')]);
+    S.stats = s;
+    if (!games.length) return `<div class="empty"><span class="logo">${ic('disc')}</span><h3>Your vault is empty</h3><p>Import your rips and scans, or add the games you own and still have to rip. Every disc stays burnable, playable on the PSP and in DuckStation for as long as your NAS runs.</p><button class="btn" data-act="go" data-v="import">${ic('inbox')} Import rips and scans</button></div>`;
+    const counts = Object.fromEntries((s.franchises || []).map(c => [c.franchise, c.n]));
+    const recent = games.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 16);
+    const active = S.jobs.filter(j => j.status === 'queued' || j.status === 'running');
+    return `<div class="ov">
+      <div class="ov-main">
+        <section class="sec">
+          <div class="sec-h"><h3>Collections</h3><button class="link" data-act="go" data-v="library">Show all</button></div>
+          <div class="cats">${FRANCHISES.map(c => `<button class="cat" data-act="fr" data-c="${c.id}">${ic(c.icon)}<span class="cn">${c.id}</span><span class="pill grey num">${counts[c.id] || 0}</span></button>`).join('')}
+            <button class="cat" data-act="wanted">${ic('heart')}<span class="cn">Wanted</span><span class="pill grey num">${s.wanted || 0}</span></button></div>
+        </section>
+        <section class="sec">
+          <div class="sec-h"><h3>Recently added</h3><button class="link" data-act="go" data-v="library">Show all</button></div>
+          <div class="cards recent">${recent.map(gameCard).join('')}</div>
+        </section>
+      </div>
+      <aside class="ov-rail">
+        ${active.length ? `<div class="panel upd-panel avail"><div class="panel-h"><h3>Working on</h3></div><div id="jobsBox">${jobsHTML(active)}</div></div>` : ''}
+        <div class="panel">
+          <div class="panel-h"><h3>Latest rips</h3><button class="link" data-act="go" data-v="library">Show all</button></div>
+          ${(s.recent || []).map(r => `<div class="lrow" data-act="open-game" data-id="${r.game_id}"><div class="ic ${r.cover ? 'cover' : ''}">${coverHTML({ cover: r.cover, title: r.title }, 'sm')}</div><div class="tx"><b>${esc(r.title)}</b><span>${esc(edName(r))} · ${ago(r.created_at)}</span></div>${r.verified ? '<span class="pill good">Verified</span>' : '<span class="pill warn">Unverified</span>'}</div>`).join('') || '<p class="hint">Discs you rip show up here.</p>'}
+        </div>
+        <div class="panel">
+          <div class="panel-h"><h3>Archive health</h3></div>
+          <div class="health">
+            <div class="stat"><b>${s.discs}</b><span>discs</span></div>
+            <div class="stat"><b>${s.scans}</b><span>scans</span></div>
+            <div class="stat"><b style="color:${s.last_verify?.bad?.length ? 'var(--bad)' : 'var(--good)'}">${s.last_verify?.bad?.length || s.verified}</b><span>${s.last_verify?.bad?.length ? 'need attention' : 'Redump verified'}</span></div>
+            <div class="stat"><b>${fmtSize(s.size)}</b><span>stored</span></div>
+          </div>
+          <div id="verifyBox">${verifyBox(s)}</div>
+        </div>
+      </aside>
+    </div>`;
+  },
+
+  async library() {
+    setTitle(S.filter.wanted ? 'Wanted' : S.filter.franchise || 'Library');
+    const p = new URLSearchParams();
+    if (S.search) p.set('q', S.search);
+    if (S.filter.franchise) p.set('franchise', S.filter.franchise);
+    if (S.filter.region) p.set('region', S.filter.region);
+    if (S.filter.wanted) p.set('wanted', '1');
+    const games = await api('GET', 'api/games?' + p);
+    return `<div class="toolbar">
+        <button class="chip ${!S.filter.franchise && !S.filter.wanted ? 'on' : ''}" data-act="fr" data-c="">All</button>
+        ${FRANCHISES.map(c => `<button class="chip ${S.filter.franchise === c.id ? 'on' : ''}" data-act="fr" data-c="${c.id}">${c.id}</button>`).join('')}
+        <button class="chip ${S.filter.wanted ? 'on' : ''}" data-act="wanted">Wanted</button>
+        <select class="sel" id="regionFilter" aria-label="Region"><option value="">All regions</option>${REGIONS.map(x => `<option ${S.filter.region === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      </div>
+      ${games.length ? `<div class="cards">${games.map(gameCard).join('')}</div>` :
+        `<div class="empty"><h3>${S.search ? `Nothing matches “${esc(S.search)}”` : 'No games here yet'}</h3><p>${S.search ? 'Try another title, serial or barcode.' : 'Import a rip or scan set, or add a game by hand.'}</p><button class="btn" data-act="new-game">${ic('plus')} Add game</button></div>`}`;
+  },
+  after_library() { $('#regionFilter')?.addEventListener('change', (e) => { S.filter.region = e.target.value; render(); }); },
+
+  async game() {
+    const g = await api('GET', 'api/games/' + S.route.id);
+    S.game = g; setTitle(g.title);
+    const front = g.editions.flatMap(e => e.scans).find(s => s.kind === 'front');
+    const size = g.editions.flatMap(e => e.discs).reduce((n, d) => n + (d.size || 0), 0);
+    const owned = g.editions.filter(e => e.owned).length;
+    return `<div class="dhead">
+        <div class="big ${front ? 'cover' : ''}">${front ? `<img src="${esc(front.thumb)}" alt="">` : coverHTML(g, 'lg')}</div>
+        <div class="who">
+          <h2>${esc(g.title)}</h2>
+          <div class="sub">${esc([g.developer || g.publisher || 'Unknown developer', g.year].filter(Boolean).join(' · '))}</div>
+          <div class="chips"><span class="pill">${esc(g.franchise || 'Disney')}</span>${[...new Set(g.editions.map(e => e.region).filter(Boolean))].map(r => `<span class="pill grey">${esc(r)}</span>`).join('')}<span class="pill grey num">${g.editions.length} edition${g.editions.length === 1 ? '' : 's'}</span>${owned < g.editions.length ? `<span class="pill warn num">${g.editions.length - owned} wanted</span>` : ''}<span class="pill grey num">${fmtSize(size)}</span></div>
+        </div>
+        <div class="dactions">
+          <button class="btn soft" data-act="new-edition">${ic('plus')} Add edition</button>
+          <button class="btn ghost" data-act="edit-game">${ic('edit')} Edit</button>
+        </div>
+      </div>
+      <div class="dgrid">
+        <section>
+          <div class="sec-h"><h3>Editions</h3></div>
+          ${g.editions.map(e => editionCard(e, g)).join('')}
+        </section>
+        <aside>${sidePanels(g)}</aside>
+      </div>`;
+  },
+
+  async import() {
+    setTitle('Import');
+    const inbox = await api('GET', 'api/inbox');
+    return `<div class="dgrid" style="margin-top:0">
+      <section>
+        <div class="panel">
+          <div class="panel-h"><h3>Inbox folder</h3>${inbox.items.length ? `<button class="btn sm" data-act="import-all">${ic('inbox')} Import all</button>` : ''}</div>
+          <p class="hint" style="margin:-6px 0 12px">Copy folders or zips into <span class="mono">${esc(inbox.path)}</span> with File Station or Finder. After importing they move to <span class="mono">_imported</span>.</p>
+          ${inbox.items.length ? inbox.items.map(it => `<div class="lrow inbox-row"><div class="ic">${ic(it.dir ? 'folder' : 'zip')}</div><div class="tx"><b>${esc(it.name)}</b><span class="num">${fmtSize(it.size)} · ${ago(it.modified)}</span></div><button class="btn soft sm" data-act="import-one" data-name="${esc(it.name)}">Import</button></div>`).join('') : '<div class="empty-files" style="margin-top:0">The inbox is empty.</div>'}
+        </div>
+        <div class="panel">
+          <div class="panel-h"><h3>Upload</h3></div>
+          <div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop zips, folders or files here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
+            <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
+          <div class="progress" id="upProg" hidden><i style="width:0"></i></div><p class="hint num" id="upTxt" hidden></p>
+          <div class="tip">${ic('info')}<span>One folder or zip becomes one edition. Inside: <b>.cue/.bin</b> or <b>.chd</b> rips with their <b>.sbi</b>, and scans named <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b> (a PDF or numbered pages). Multi-disc games: <b>(Disc 1)</b>, <b>(Disc 2)</b> in the cue names.</span></div>
+        </div>
+      </section>
+      <aside>
+        <div class="panel"><div class="panel-h"><h3>Recent imports</h3></div><div id="jobsBox">${jobsHTML(S.jobs.filter(j => j.kind === 'import'))}</div></div>
+      </aside>
+    </div>`;
+  },
+  after_import() { bindDrop(async (files) => {
+    const fd = new FormData(); files.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
+    const folder = files.length && files[0].path.includes('/') ? files[0].path.split('/')[0] : '';
+    if (folder) fd.append('name', folder);
+    const total = files.reduce((s, p) => s + p.file.size, 0);
+    $('#upProg').hidden = false; $('#upTxt').hidden = false;
+    const r = await uploadForm('api/upload', fd, (p) => { $('#upProg i').style.width = (p * 100).toFixed(1) + '%'; $('#upTxt').textContent = p >= 1 ? 'Starting the import…' : `${fmtSize(total * p)} of ${fmtSize(total)}`; });
+    toast(`${r.jobs.length} import${r.jobs.length === 1 ? '' : 's'} started`);
+    r.jobs.forEach(id => watchJob(id, (j) => { if (j.status === 'done' || j.status === 'failed') { refreshChrome(); if (S.route.v === 'import') render(); } }));
+    $('#upProg').hidden = true; $('#upTxt').hidden = true;
+  }); },
+
+  async settings() {
+    setTitle('Settings');
+    const [s, st] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats')]);
+    const theme = store.get('theme', 'auto');
+    const ld = (n) => s.loader[n].present ? `<span class="pill ${s.loader[n].known ? 'good' : 'warn'}">${s.loader[n].known ? 'Added' : 'Added, not the usual file'}</span>` : '<span class="pill bad">Missing</span>';
+    return `<div class="set">
+      <div class="panel"><div class="panel-h"><h3>Appearance</h3></div>
+        <div class="seg" role="group" aria-label="Theme">${['auto', 'light', 'dark'].map(t => `<button class="${theme === t ? 'on' : ''}" data-act="theme" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+      <div class="panel"><div class="panel-h"><h3>Redump list</h3></div>
+        <p>Every rip is compared with the Redump database: a match means the copy is bit-perfect, and gives it its proper name.</p>
+        <dl class="kv" style="margin:0 0 14px">${s.redump ? `<dt>List</dt><dd>${esc(s.redump.name)} ${esc(s.redump.version)}</dd><dt>Discs</dt><dd class="num">${Number(s.redump.games).toLocaleString('en-GB')}</dd><dt>Loaded</dt><dd>${fmtDate(s.redump.loaded)}</dd>` : '<dt>List</dt><dd><span class="pill warn">Not loaded yet</span></dd>'}</dl>
+        <button class="btn soft sm" data-act="redump-fetch">${ic('refresh')} Update from redump.org</button>
+        <button class="btn ghost sm" data-act="redump-upload">${ic('upload')} Upload a DAT file</button><input type="file" id="datIn" accept=".dat,.zip" hidden></div>
+      <div class="panel"><div class="panel-h"><h3>PSP loader files</h3></div>
+        <p>Every EBOOT.PBP needs Sony's PS1 loader inside. It isn't part of the vault, so add it from a PS1 Classic you own: upload its <b>EBOOT.PBP</b> (the vault takes DATA.PSP from it) and <b>PGD.BIN</b>.</p>
+        <div class="compat"><div><b>DATA.PSP</b><span>The loader that starts the game</span></div>${ld('DATA.PSP')}</div>
+        <div class="compat" style="margin-bottom:12px"><div><b>PGD.BIN</b><span>Goes at the end of every EBOOT</span></div>${ld('PGD.BIN')}</div>
+        <button class="btn ghost sm" data-act="loader-upload">${ic('upload')} Add files</button><input type="file" id="ldIn" multiple hidden></div>
+      <div class="panel"><div class="panel-h"><h3>Integrity check</h3></div>
+        <p>Re-reads every disc master and compares it with the checksums recorded at import. Run it after moving disks or every few months to catch bit rot early.</p>
+        <div id="verifyBox">${verifyBox(st)}</div></div>
+      <div class="panel"><div class="panel-h"><h3>Backups</h3></div>
+        <p>Back up the data folder with Hyper Backup, for example to your parents' NAS. Leave out <span class="mono">cache</span> and <span class="mono">tmp</span>: PSP and DuckStation files are made again on request from the masters.</p></div>
+      <div class="panel"><div class="panel-h"><h3>Phone app</h3></div>
+        <p>The Android app uses this key to read your collection.</p>
+        <div class="cmd"><code>${esc(s.apiToken)}</code><button class="ibtn" data-act="copy" data-text="${esc(s.apiToken)}" data-label="Key copied" aria-label="Copy">${ic('copy')}</button></div></div>
+      <div class="panel"><div class="panel-h"><h3>Server</h3></div>
+        <dl class="kv" style="margin:0">
+          <dt>Version</dt><dd>${esc(APP_NAME)} ${esc(s.version)}${s.build?.commit ? ` <span class="hint mono">· build ${esc(s.build.commit.slice(0, 7))}</span>` : ''}</dd>
+          <dt>Data</dt><dd class="mono">${esc(s.data_dir)}</dd>
+          <dt>Inbox</dt><dd class="mono">${esc(s.inbox_dir)}</dd>
+          <dt>Password</dt><dd>${s.auth_required ? '<span class="pill good">On</span>' : '<span class="pill bad">Off — set VAULT_PASSWORD</span>'}</dd>
+        </dl></div>
+    </div>`;
+  },
+  after_settings() {
+    $('#datIn')?.addEventListener('change', async (e) => { const fd = new FormData(); fd.append('file', e.target.files[0]); const r = await uploadForm('api/settings/redump/upload', fd); toast('Loading the Redump list…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Redump list loaded'); render(); } else if (j.status === 'failed') toast(j.message); }); });
+    $('#ldIn')?.addEventListener('change', async (e) => { const fd = new FormData(); [...e.target.files].forEach(f => fd.append('files', f, f.name)); try { await uploadForm('api/settings/loader', fd); toast('Saved'); } catch (err) { toast(err.message); } render(); });
+  },
+};
+
+/* ============ game page parts ============ */
+function editionCard(e, g) {
+  const covers = e.scans.filter(s => s.kind !== 'booklet_page').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  const pages = e.scans.filter(s => s.kind === 'booklet_page');
+  const verified = e.discs.length && e.discs.every(d => d.verified);
+  const others = g.editions.filter(x => x.id !== e.id && x.discs.length);
+  const dlRow = (kind, icon, name, fmt, ready) => {
+    const job = S.jobs.find(j => j.kind === kind && j.title.includes(`(${e.label || ''})`) && (j.status === 'running' || j.status === 'queued'));
+    return `<div class="file ${ready || kind === 'bincue' ? '' : 'make'}" id="dl-${kind}-${e.id}"><div class="k dl">${ic(icon)}</div>
+      <div class="n"><b>${name}</b><span><span>${fmt}</span>${!ready && kind !== 'bincue' && !job ? '<span>Made on request, then kept</span>' : ''}</span>${job ? `<div class="mini-prog"><i style="width:${Math.round(job.progress * 100)}%"></i></div>` : ''}</div>
+      <div class="acts"><button class="btn soft sm" data-act="get" data-kind="${kind}" data-id="${e.id}" ${job ? 'disabled' : ''}>${ic(ready || kind === 'bincue' ? 'download' : 'refresh')}<span>${ready || kind === 'bincue' ? 'Get' : job ? 'Making…' : 'Make'}</span></button></div></div>`;
+  };
+  return `<article class="ver ${e.owned ? '' : 'gap wanted'}" id="ed-${e.id}">
+    <div class="ver-h">
+      <h4>${esc(edName(e))}</h4>
+      ${e.serial ? `<span class="hint mono">${esc(e.serial)}</span>` : ''}
+      ${!e.owned ? '<span class="pill warn">Still looking for it</span>' : e.discs.length ? (verified ? '<span class="pill good">Redump verified</span>' : '<span class="pill warn">Not verified</span>') : '<span class="pill grey">Not ripped</span>'}
+      <span class="tools">
+        <button class="ibtn" data-act="upload" data-id="${e.id}" aria-label="Upload" title="Upload a rip, scans or booklet">${ic('upload')}</button>
+        <button class="ibtn" data-act="edit-edition" data-id="${e.id}" aria-label="Edit edition" title="Edit edition">${ic('edit')}</button>
+        <button class="ibtn" data-act="del-edition" data-id="${e.id}" aria-label="Delete edition" title="Delete edition">${ic('trash')}</button>
+      </span>
+    </div>
+    ${e.notes ? `<p class="notes">${esc(e.notes)}</p>` : ''}
+    ${e.discs.length ? `<div class="files">
+        ${dlRow('bincue', 'disc', 'Disc', `BIN/CUE${e.discs.some(d => d.sbi) ? ' + SBI' : ''} · for burning · ${fmtSize(e.discs.reduce((n, d) => n + d.size, 0))}`, true)}
+        ${dlRow('pbp', 'handheld', 'PSP', `EBOOT.PBP${e.discs.length > 1 ? ' · all discs in one' : ''}`, e.downloads.pbpReady)}
+        ${dlRow('chd', 'duck', 'DuckStation', e.discs.length > 1 ? 'CHD + M3U' : 'CHD', e.downloads.chdReady)}
+      </div>
+      ${e.discs.map(d => `<div class="sub-h"><span>${e.discs.length > 1 ? `Disc ${d.no} · ` : ''}${esc(d.redumpName || 'Not in the Redump list')}</span><button class="hash" data-act="copy" data-text="${d.tracks[0]?.sha1 || ''}" title="Copy SHA-1 of track 1">sha1 ${(d.tracks[0]?.sha1 || '').slice(0, 10)}…</button></div>`).join('')}`
+      : e.owned ? `<div class="empty-files" data-act="upload" data-id="${e.id}" style="cursor:pointer">${ic('upload')} Upload the rip (BIN/CUE or CHD), scans or booklet for this edition</div>
+        ${others.length ? `<div class="incl"><span class="hint">Same disc as</span>${others.map(o => `<button class="pill grey" style="border:0;cursor:pointer" data-act="share" data-id="${e.id}" data-from="${o.id}">${esc(edName(o))}</button>`).join('')}</div>` : ''}` : ''}
+    ${covers.length || pages.length ? `<div class="sub-h"><span>Scans</span>${pages.length ? `<button class="link" data-act="booklet" data-id="${e.id}">${ic('book', 'i" style="width:15px;height:15px;vertical-align:-3px')} Booklet · ${pages.length} pages</button>` : ''}</div>
+      <div class="thumbs">${covers.map(s => `<button class="thumb ${s.kind === 'disc' ? 'disc' : ''}" data-act="view-scan" data-id="${s.id}" data-ed="${e.id}" title="${esc(KIND_LABEL[s.kind])}"><img src="${esc(s.thumb)}" alt="" loading="lazy"><span class="lbl">${esc(KIND_LABEL[s.kind])}</span></button>`).join('')}
+        ${pages.length ? `<button class="thumb" data-act="booklet" data-id="${e.id}"><img src="${esc(pages[0].thumb)}" alt="" loading="lazy"><span class="lbl">Booklet</span></button>` : ''}</div>` : ''}
+  </article>`;
+}
+
+function sidePanels(g) {
+  const e = g.editions.find(x => x.id === S.edition[g.id]) || g.editions.find(x => x.discs.length) || g.editions[0];
+  if (!e) return '';
+  S.edition[g.id] = e.id;
+  const pages = e.scans.filter(s => s.kind === 'booklet_page');
+  const tabs = g.editions.length > 1 ? `<div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${g.editions.map(x => `<button class="${x.id === e.id ? 'on' : ''}" data-act="side-ed" data-id="${x.id}">${esc(edName(x))}</button>`).join('')}</div>` : '';
+  return `
+    ${pages.length ? `<div class="panel"><div class="panel-h"><h3>Booklet</h3><span class="pill grey num">${pages.length} pages</span></div>
+      <div class="thumbs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px">${pages.slice(0, 3).map((pg, n) => `<button class="thumb" data-act="booklet" data-id="${e.id}" data-page="${n}"><img src="${esc(pg.thumb)}" alt="" loading="lazy"></button>`).join('')}</div>
+      <button class="btn soft sm" data-act="booklet" data-id="${e.id}">${ic('book')} Read</button>${e.booklet ? `<a class="btn ghost sm" href="${esc(e.booklet)}" download>${ic('doc')} PDF/A</a>` : ''}</div>` : ''}
+    <div class="panel"><div class="panel-h"><h3>Disc check</h3></div>
+      ${tabs}
+      ${e.discs.length ? e.discs.map(d => `<div class="compat"><div><b>${e.discs.length > 1 ? `Disc ${d.no}` : esc(d.serial || 'Disc')}</b><span>${esc(d.redumpName || 'Not found in the Redump list')}</span></div>${d.verified ? '<span class="pill good">Bit-perfect</span>' : '<span class="pill warn">Unverified</span>'}</div>
+        <details class="khist"><summary>${d.tracks.length} track${d.tracks.length === 1 ? '' : 's'}${d.sbi ? ' · SBI included' : ''}</summary>
+          <table class="trk">${d.tracks.map(t => `<tr><td>${t.number}</td><td><b style="font-weight:500">${esc(t.type === 'AUDIO' ? 'Audio' : 'Data')}</b> · ${fmtSize(t.size)} · CRC ${esc(t.crc32)} ${t.matched ? '<span class="pill good" style="padding:1px 7px">Match</span>' : ''}<br><button class="hash" data-act="copy" data-text="${t.sha1}">sha1 ${t.sha1}</button></td></tr>`).join('')}</table>
+          <button class="link" style="margin-top:8px;color:var(--bad)" data-act="unlink" data-id="${e.id}" data-no="${d.no}">Unlink from this edition</button></details>`).join('')
+        : '<p class="hint" style="margin:0">No disc ripped for this edition yet.</p>'}
+      ${e.discs.length && !e.downloads.loader ? `<div class="tip">${ic('info')}<span>The PSP file needs your loader files. <button class="link" style="font-size:inherit" data-act="go" data-v="settings">Add them in Settings</button>.</span></div>` : ''}
+    </div>
+    <div class="panel"><div class="panel-h"><h3>Condition</h3></div>
+      ${g.editions.length > 1 ? `<p class="hint" style="margin:-6px 0 10px">${esc(edName(e))}</p>` : ''}
+      <div class="cond">${[['cond_disc', 'Disc'], ['cond_case', 'Case'], ['cond_booklet', 'Booklet']].map(([k, l]) => `<div class="f"><label>${l}</label><select data-cond="${k}" data-id="${e.id}">${CONDITIONS.map(c => `<option ${e[k] === c ? 'selected' : ''} value="${c}">${c || '—'}</option>`).join('')}</select></div>`).join('')}</div></div>
+    <div class="panel"><div class="panel-h"><h3>About</h3></div>
+      ${g.notes ? `<p class="about">${esc(g.notes)}</p>` : ''}
+      <dl class="kv" style="${g.notes ? '' : 'margin-top:0'}">
+        <dt>Serial</dt><dd class="mono">${esc(e.serial || '—')}</dd>
+        ${e.barcode ? `<dt>Barcode</dt><dd class="mono">${esc(e.barcode)}</dd>` : ''}
+        <dt>Region</dt><dd>${esc(e.region || '—')}</dd>
+        ${e.languages ? `<dt>Languages</dt><dd>${esc(e.languages)}</dd>` : ''}
+        <dt>Folder</dt><dd class="mono">${e.discs.length ? e.discs.map(d => `masters/${d.dumpId}/`).join(', ') : '—'}</dd>
+        <dt>Added</dt><dd>${fmtDate(e.created_at)}</dd>
+      </dl></div>`;
+}
+
+/* ============ modals (Arca's) ============ */
+function field(f, val) {
+  const v = val ?? f.value ?? '';
+  const id = 'f_' + f.name;
+  let input;
+  if (f.type === 'select') input = `<select id="${id}" name="${f.name}">${f.options.map(o => { const [ov, ol] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`; }).join('')}</select>`;
+  else if (f.type === 'textarea') input = `<textarea id="${id}" name="${f.name}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`;
+  else if (f.type === 'checkbox') return `<label class="f full" style="display:flex;gap:10px;align-items:center;font-size:14px;color:var(--ink)"><input type="checkbox" id="${id}" name="${f.name}" ${v ? 'checked' : ''} style="width:auto"> ${esc(f.label)}</label>`;
+  else input = `<input id="${id}" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.mono ? 'class="mono-in"' : ''} ${f.required ? 'required' : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''} autocomplete="off">`;
+  return `<div class="f ${f.full ? 'full' : ''}"><label for="${id}">${esc(f.label)}</label>${input}</div>`;
+}
+function modal({ title, lead = '', fields = [], values = {}, body = '', submit = 'Save', danger, onSubmit, onDanger }) {
+  closeModal();
+  const el = document.createElement('div');
+  el.className = 'scrim'; el.id = 'modal';
+  el.innerHTML = `<form class="modal" novalidate role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <h3 id="mTitle">${esc(title)}</h3>${lead ? `<p class="lead">${lead}</p>` : '<div style="height:14px"></div>'}
+    ${fields.length ? `<div class="fields">${fields.map(f => field(f, values[f.name])).join('')}</div>` : ''}
+    ${body}
+    <p class="hint" id="mErr" style="color:var(--bad);margin:12px 0 0" hidden></p>
+    <div class="mfoot">${danger ? `<button type="button" class="btn danger left" id="mDanger">${esc(danger)}</button>` : ''}<button type="button" class="btn ghost" data-act="close">Cancel</button>${submit ? `<button type="submit" class="btn" id="mSubmit">${esc(submit)}</button>` : ''}</div>
+  </form>`;
+  document.body.appendChild(el);
+  const form = el.querySelector('form');
+  el.addEventListener('mousedown', (e) => { if (e.target === el) closeModal(); });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = {}; fields.forEach(f => { const inp = form.elements[f.name]; data[f.name] = f.type === 'checkbox' ? inp.checked : inp.value.trim(); });
+    const btn = $('#mSubmit'); btn.disabled = true;
+    try { await onSubmit(data, form); } catch (err) { const m = $('#mErr'); m.textContent = err.message; m.hidden = false; btn.disabled = false; }
+  });
+  if (danger) $('#mDanger').addEventListener('click', () => onDanger());
+  setTimeout(() => form.querySelector('input:not([type=checkbox]),textarea,select')?.focus(), 30);
+  return form;
+}
+function closeModal() { $('#modal')?.remove(); }
+function confirmBox(title, text, action, fn) {
+  modal({ title, lead: text, submit: action, onSubmit: async () => { await fn(); closeModal(); } });
+  $('#mSubmit').style.cssText = 'background:var(--bad);color:#fff';
+}
+
+const GAME_FIELDS = [
+  { name: 'title', label: 'Title', ph: 'Walt Disney World Quest: Magical Racing Tour', full: true, required: true },
+  { name: 'franchise', label: 'Collection', type: 'select', options: FRANCHISES.map(f => f.id) },
+  { name: 'year', label: 'Year', ph: '2000', inputmode: 'numeric' },
+  { name: 'developer', label: 'Developer', ph: 'Crystal Dynamics' },
+  { name: 'publisher', label: 'Publisher', ph: 'Disney Interactive' },
+  { name: 'notes', label: 'Notes', type: 'textarea', full: true, ph: 'Where you found it, what makes this one special, anything future-you should know.' },
+];
+function gameModal(existing) {
+  modal({
+    title: existing ? `Edit ${existing.title}` : 'Add game',
+    lead: existing ? '' : 'For a game you own but haven\'t ripped yet, or one you\'re still looking for. Rips and scans can follow later.',
+    fields: [...GAME_FIELDS, ...(existing ? [] : [{ name: 'wanted', label: 'I don\'t have it yet, I\'m looking for it', type: 'checkbox' }])],
+    values: existing || { franchise: S.filter.franchise || 'Disney' },
+    submit: existing ? 'Save' : 'Add game',
+    danger: existing ? 'Delete game' : null,
+    onSubmit: async (d) => {
+      if (!d.title) throw new Error('Give the game a title');
+      const body = { ...d, year: d.year ? Number(d.year) : null };
+      if (existing) { await api('PATCH', 'api/games/' + existing.id, body); closeModal(); toast('Saved'); render(); }
+      else { const r = await api('POST', 'api/games', body); if (d.wanted) { const g = await api('GET', 'api/games/' + r.id); await api('PATCH', 'api/editions/' + g.editions[0].id, { owned: 0 }); } closeModal(); refreshChrome(); go('game', { id: r.id }); }
+    },
+    onDanger: () => confirmBox(`Delete ${existing.title}?`, 'The game, its editions and scans are removed from the vault. Ripped discs have to be unlinked first.', 'Delete game', async () => { await api('DELETE', 'api/games/' + existing.id); toast('Game deleted'); refreshChrome(); go('library'); }),
+  });
+}
+async function editionModal(existing) {
+  const games = existing ? (await api('GET', 'api/games')).filter(x => x.id !== S.game.id) : [];
+  modal({
+    title: existing ? `Edit ${edName(existing)}` : 'Add edition',
+    lead: existing ? '' : 'A Platinum release, another language version or another region. If it\'s the same disc as an edition you already ripped, you can link it afterwards.',
+    fields: [
+      { name: 'label', label: 'Edition', ph: 'Original, Platinum…' },
+      { name: 'region', label: 'Region', type: 'select', options: ['', ...REGIONS] },
+      { name: 'languages', label: 'Languages', ph: 'En, Fr, De, Nl' },
+      { name: 'serial', label: 'Serial', ph: 'SLES-02733', mono: true },
+      { name: 'barcode', label: 'Barcode', ph: '4012160191975', mono: true, inputmode: 'numeric' },
+      { name: 'owned', label: 'In my collection', type: 'select', options: [['1', 'Yes'], ['0', 'No, still looking for it']] },
+      { name: 'notes', label: 'Notes', type: 'textarea', full: true, ph: 'Seller, price, condition details…' },
+      ...(existing && games.length ? [{ name: 'game_id', label: 'Belongs to', type: 'select', full: true, options: [[String(S.game.id), S.game.title + ' (this game)'], ...games.map(x => [String(x.id), x.title])] }] : []),
+    ],
+    values: existing ? { ...existing, owned: existing.owned ? '1' : '0', game_id: String(S.game.id) } : { label: 'Platinum', region: S.game.editions[0]?.region || 'PAL', owned: '1' },
+    submit: existing ? 'Save' : 'Add edition',
+    danger: existing ? 'Delete edition' : null,
+    onSubmit: async (d) => {
+      const body = { ...d, owned: Number(d.owned) };
+      if (existing) {
+        body.game_id = Number(d.game_id || S.game.id);
+        await api('PATCH', 'api/editions/' + existing.id, body); closeModal(); toast('Saved');
+        if (body.game_id !== S.game.id) go('game', { id: body.game_id }); else render();
+      } else {
+        const r = await api('POST', `api/games/${S.game.id}/editions`, body);
+        await api('PATCH', 'api/editions/' + r.id, body); closeModal(); S.edition[S.game.id] = r.id; render();
+      }
+    },
+    onDanger: () => confirmBox(`Delete ${edName(existing)}?`, `${existing.scans.length} scan${existing.scans.length === 1 ? '' : 's'} are removed. Ripped discs stay in the vault.`, 'Delete edition', async () => { await api('DELETE', 'api/editions/' + existing.id); toast('Edition deleted'); render(); }),
+  });
+}
+
+/* drop zone shared by the upload modal and the Import page */
+const SKIP_RE = /^(\.DS_Store|Thumbs\.db|desktop\.ini|__MACOSX|\._.*)$/i;
+async function readDropped(entries) {
+  const files = [];
+  const walk = (entry, prefix) => new Promise((resolve) => {
+    if (SKIP_RE.test(entry.name)) return resolve();
+    if (entry.isFile) entry.file((f) => { files.push({ file: f, path: prefix + f.name }); resolve(); }, resolve);
+    else if (entry.isDirectory) {
+      const reader = entry.createReader(); const all = [];
+      const read = () => reader.readEntries(async (batch) => { if (!batch.length) { for (const e of all) await walk(e, prefix + entry.name + '/'); resolve(); } else { all.push(...batch); read(); } }, resolve);
+      read();
+    } else resolve();
+  });
+  for (const e of entries) await walk(e, '');
+  return files;
+}
+function bindDrop(onFiles) {
+  const drop = $('#drop'), inp = $('#fileIn'), dirIn = $('#dirIn');
+  if (!drop) return;
+  const send = async (list) => { if (!list.length) return; try { await onFiles(list); } catch (err) { toast(err.message); } };
+  drop.addEventListener('click', (e) => { if (!e.target.closest('button')) inp.click(); });
+  $('#pickFiles').addEventListener('click', () => inp.click());
+  $('#pickFolder').addEventListener('click', () => dirIn.click());
+  inp.addEventListener('change', () => send([...inp.files].map(f => ({ file: f, path: f.name }))));
+  dirIn.addEventListener('change', () => send([...dirIn.files].filter(f => !f.webkitRelativePath.split('/').some(x => SKIP_RE.test(x))).map(f => ({ file: f, path: f.webkitRelativePath }))));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', async (e) => {
+    e.preventDefault(); drop.classList.remove('over');
+    const entries = [...(e.dataTransfer.items || [])].map(it => it.webkitGetAsEntry?.()).filter(Boolean);
+    send(entries.length ? await readDropped(entries) : [...e.dataTransfer.files].map(f => ({ file: f, path: f.name })));
+  });
+}
+function uploadModal(editionId) {
+  const e = S.game.editions.find(x => x.id === editionId);
+  let picked = [];
+  modal({
+    title: `Upload to ${edName(e)}`,
+    lead: 'Rips are checked against Redump on the way in. Scans are sorted by file name, cropped and the disc print is cut out as a circle.',
+    body: `<div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop files or a whole folder here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
+        <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
+      <div class="picked" id="picked"></div>
+      <div class="progress" id="upProg" hidden><i style="width:0"></i></div><p class="hint num" id="upTxt" hidden></p>
+      <div class="tip">${ic('info')}<span>Name scans <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b>. A booklet can be a PDF or numbered page scans. Rough scans with a plain background are cropped automatically.</span></div>`,
+    submit: 'Upload',
+    onSubmit: async () => {
+      if (!picked.length) throw new Error('Choose at least one file');
+      const fd = new FormData(); picked.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
+      const total = picked.reduce((s, p) => s + p.file.size, 0);
+      $('#upProg').hidden = false; $('#upTxt').hidden = false;
+      const r = await uploadForm(`api/editions/${editionId}/upload`, fd, (p) => { $('#upProg i').style.width = (p * 100).toFixed(1) + '%'; $('#upTxt').textContent = p >= 1 ? 'Processing…' : `${fmtSize(total * p)} of ${fmtSize(total)}`; });
+      closeModal(); toast(`${picked.length} file${picked.length === 1 ? '' : 's'} uploaded, processing`);
+      watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Added to the vault'); refreshChrome(); if (S.route.v === 'game') render(); } else if (j.status === 'failed') toast(j.message); });
+    },
+  });
+  bindDrop(async (list) => {
+    const seen = new Set(picked.map(p => p.path));
+    picked = [...picked, ...list.filter(p => !seen.has(p.path))].sort((x, y) => x.path.localeCompare(y.path, undefined, { numeric: true }));
+    const total = picked.reduce((s, p) => s + p.file.size, 0);
+    $('#picked').innerHTML = picked.map(p => `<div><span title="${esc(p.path)}">${esc(p.path)}</span><span class="num hint">${fmtSize(p.file.size)}</span></div>`).join('') + (picked.length > 1 ? `<div style="background:none;font-weight:600"><span>${picked.length} files</span><span class="num">${fmtSize(total)}</span></div>` : '');
+  });
+}
+
+/* scan & booklet viewer */
+function viewer(items, start, opts = {}) {
+  let i = start;
+  const v = document.createElement('div');
+  v.className = 'viewer'; v.id = 'viewer';
+  document.body.appendChild(v);
+  let spread = !opts.single && window.innerWidth > 860;
+  const shown = () => spread && i > 0 ? [items[i], items[i + 1]].filter(Boolean) : [items[i]];
+  const draw = () => {
+    const s = shown();
+    v.innerHTML = `<div class="vbar"><b>${opts.single ? esc(KIND_LABEL[items[i].kind]) : `Page ${i + 1}${s.length > 1 ? '–' + (i + 2) : ''} of ${items.length}`}</b>
+      ${opts.single && opts.edit ? `<button class="btn ghost sm" data-vact="edit">${ic('edit')} Change</button>` : ''}
+      ${!opts.single ? `<button class="btn ghost sm" data-vact="spread">${spread ? 'Single page' : 'Two pages'}</button>` : ''}
+      ${items[i].original ? `<a class="btn ghost sm" href="${esc(items[i].original)}">${ic('download')} Original</a>` : ''}
+      <button class="btn ghost sm" data-vact="close" aria-label="Close">${ic('x')}</button></div>
+      <div class="stage ${s.length === 1 ? 'single' : ''}">${s.map(p => `<img src="${esc(p.url)}" alt="">`).join('')}</div>
+      ${items.length > 1 ? `<button class="nav-btn prev" data-vact="prev" aria-label="Previous">${ic('back')}</button><button class="nav-btn next" data-vact="next" aria-label="Next">${ic('next')}</button>` : ''}`;
+  };
+  const next = () => { const step = spread && i > 0 ? 2 : 1; if (i + step < items.length) { i += step; draw(); } };
+  const prev = () => { if (i > 0) { i -= spread && i > 1 ? 2 : 1; draw(); } };
+  const close = () => { v.remove(); document.removeEventListener('keydown', key); };
+  const key = (e) => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight') next(); if (e.key === 'ArrowLeft') prev(); };
+  v.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-vact]')?.dataset.vact;
+    if (a === 'close' || e.target === v || e.target.classList.contains('stage')) close();
+    else if (a === 'next') next(); else if (a === 'prev') prev();
+    else if (a === 'spread') { spread = !spread; if (spread && i > 0 && i % 2 === 0) i--; draw(); }
+    else if (a === 'edit') { close(); scanModal(items[i]); }
+  });
+  document.addEventListener('keydown', key);
+  if (spread && i > 0 && i % 2 === 0) i--;
+  draw();
+}
+function scanModal(s) {
+  modal({
+    title: 'Scan', lead: s.dpi ? `${s.width} × ${s.height} px · ${s.dpi} dpi` : '',
+    fields: [{ name: 'kind', label: 'What it shows', type: 'select', full: true, options: Object.entries(KIND_LABEL) }, { name: 'page', label: 'Booklet page', inputmode: 'numeric', full: true }],
+    values: { kind: s.kind, page: s.page ?? '' },
+    danger: 'Delete scan',
+    onSubmit: async (d) => { await api('PATCH', 'api/scans/' + s.id, { kind: d.kind, page: d.page ? Number(d.page) : null }); closeModal(); toast('Saved'); render(); },
+    onDanger: () => confirmBox('Delete this scan?', 'The original and the cleaned-up version are removed.', 'Delete scan', async () => { await api('DELETE', 'api/scans/' + s.id); toast('Scan deleted'); refreshChrome(); render(); }),
+  });
+}
+
+/* ============ actions ============ */
+async function getDownload(kind, editionId) {
+  const e = S.game.editions.find(x => x.id === editionId);
+  const urls = { bincue: 'bincue', pbp: 'psp', chd: 'duckstation' };
+  const url = `download/edition/${editionId}/${urls[kind]}`;
+  const ready = kind === 'bincue' || (kind === 'pbp' ? e.downloads.pbpReady : e.downloads.chdReady);
+  if (ready) { location.href = url; return; }
+  if (kind === 'pbp' && !e.downloads.loader) { toast('Add the PSP loader files in Settings first'); return; }
+  const { jobId } = await api('POST', `api/editions/${editionId}/build/${kind}`);
+  toast(kind === 'pbp' ? 'Making the PSP file…' : 'Making the DuckStation file…');
+  const row = () => $(`#dl-${kind}-${editionId}`);
+  watchJob(jobId, (j) => {
+    const r = row();
+    if (r && (j.status === 'running' || j.status === 'queued')) {
+      const btn = r.querySelector('button'); btn.disabled = true; btn.querySelector('span').textContent = 'Making…';
+      let bar = r.querySelector('.mini-prog'); if (!bar) { r.querySelector('.n').insertAdjacentHTML('beforeend', '<div class="mini-prog"><i></i></div>'); bar = r.querySelector('.mini-prog'); }
+      bar.firstElementChild.style.width = Math.round(j.progress * 100) + '%';
+    }
+    if (j.status === 'done') { toast('Ready, downloading'); location.href = url; if (S.route.v === 'game') render(); }
+    if (j.status === 'failed') { toast(j.message || 'That didn’t work'); if (S.route.v === 'game') render(); }
+  });
+}
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, id = Number(el.dataset.id);
+  try {
+    switch (act) {
+      case 'go': S.filter = { franchise: '', region: '' }; go(el.dataset.v); break;
+      case 'back': history.length > 1 ? history.back() : go('library'); break;
+      case 'fr': S.filter = { ...S.filter, franchise: el.dataset.c, wanted: false }; go('library'); break;
+      case 'wanted': S.filter = { franchise: '', region: S.filter.region, wanted: true }; go('library'); break;
+      case 'open-game': go('game', { id }); break;
+      case 'new-game': gameModal(); break;
+      case 'edit-game': gameModal(S.game); break;
+      case 'new-edition': editionModal(); break;
+      case 'edit-edition': editionModal(S.game.editions.find(x => x.id === id)); break;
+      case 'del-edition': { const ed = S.game.editions.find(x => x.id === id); confirmBox(`Delete ${edName(ed)}?`, `${ed.scans.length} scan${ed.scans.length === 1 ? '' : 's'} are removed. Ripped discs stay in the vault.`, 'Delete edition', async () => { await api('DELETE', 'api/editions/' + id); toast('Edition deleted'); render(); }); break; }
+      case 'upload': uploadModal(id); break;
+      case 'get': await getDownload(el.dataset.kind, id); break;
+      case 'share': await api('POST', `api/editions/${id}/share-discs`, { from: Number(el.dataset.from) }); toast('Linked to the same disc'); render(); break;
+      case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;
+      case 'side-ed': S.edition[S.game.id] = id; $('aside').innerHTML = sidePanels(S.game); break;
+      case 'view-scan': { const ed = S.game.editions.find(x => x.id === Number(el.dataset.ed)); const list = ed.scans.filter(s => s.kind !== 'booklet_page').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)); viewer(list, list.findIndex(s => s.id === id), { single: true, edit: true }); break; }
+      case 'booklet': { const ed = S.game.editions.find(x => x.id === id); viewer(ed.scans.filter(s => s.kind === 'booklet_page'), Number(el.dataset.page || 0)); break; }
+      case 'import-all': case 'import-one': {
+        const r = await api('POST', 'api/inbox/import', act === 'import-one' ? { names: [el.dataset.name] } : {});
+        toast(`${r.jobs.length} import${r.jobs.length === 1 ? '' : 's'} started`);
+        r.jobs.forEach(j => watchJob(j, (job) => { if (job.status === 'done' || job.status === 'failed') { refreshChrome(); if (S.route.v === 'import') render(); } }));
+        render(); break;
+      }
+      case 'verify': { const r = await api('POST', 'api/settings/verify'); toast('Checking all discs…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { toast(j.result?.bad?.length ? `${j.result.bad.length} disc(s) need attention` : `All ${j.result?.checked ?? ''} discs verified`); refreshChrome(); if (['overview', 'settings'].includes(S.route.v)) render(); } }); break; }
+      case 'redump-fetch': { const r = await api('POST', 'api/settings/redump/fetch'); toast('Downloading the Redump list…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Redump list updated'); render(); } else if (j.status === 'failed') toast(j.message); }); break; }
+      case 'redump-upload': $('#datIn').click(); break;
+      case 'loader-upload': $('#ldIn').click(); break;
+      case 'copy': copyText(el.dataset.text, el.dataset.label || 'Checksum copied'); break;
+      case 'theme': store.set('theme', el.dataset.t); applyTheme(); render(); break;
+      case 'close': closeModal(); break;
+      case 'logout': await api('POST', 'api/logout'); location.reload(); break;
+    }
+  } catch (err) { toast(err.message); }
+});
+document.addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-cond]'); if (!sel) return;
+  try { await api('PATCH', 'api/editions/' + sel.dataset.id, { [sel.dataset.cond]: sel.value }); const ed = S.game.editions.find(x => x.id === Number(sel.dataset.id)); if (ed) ed[sel.dataset.cond] = sel.value; toast('Saved'); } catch (err) { toast(err.message); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#viewer')) closeModal();
+  if (e.key === 'Enter' && e.target.matches('[data-act="open-game"]') && e.target.tagName !== 'BUTTON') e.target.click();
+  if (e.key === '/' && !e.target.closest('input,textarea,select')) { e.preventDefault(); $('#search')?.focus(); }
+});
+window.addEventListener('popstate', () => { const [v, id] = location.hash.slice(1).split('/'); S.route = { v: v || 'overview', id }; render(); });
+
+function applyTheme() { const t = store.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
+
+function renderLogin() {
+  closeModal();
+  $('#root').innerHTML = `<div class="login"><form id="loginForm">
+    <span class="logo" style="margin:0 auto;width:56px;height:56px;border-radius:15px">${ic('disc')}</span>
+    <h2>${esc(APP_NAME)}</h2><p>Sign in to your disc vault</p>
+    <div class="f"><input type="password" id="pw" placeholder="Password" autocomplete="current-password" aria-label="Password"></div>
+    <p class="hint" id="pwErr" style="color:var(--bad);margin:0" hidden></p>
+    <button class="btn" style="justify-content:center">Sign in</button></form></div>`;
+  $('#pw').focus();
+  $('#loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('POST', 'api/login', { password: $('#pw').value }); boot(); }
+    catch (err) { const m = $('#pwErr'); m.textContent = err.message; m.hidden = false; }
+  });
+}
+
+async function boot() {
+  applyTheme();
+  const h = await fetch('api/health', { credentials: 'same-origin' }).then(r => r.json());
+  S.auth = h.auth_required;
+  if (h.auth_required && !h.authenticated) return renderLogin();
+  shell();
+  if (location.hash) { const [v, id] = location.hash.slice(1).split('/'); S.route = { v, id }; }
+  await pollJobs();
+  refreshChrome();
+  render();
+}
+boot();
+</script>
+</body>
+</html>

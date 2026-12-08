@@ -1,0 +1,23 @@
+# Third-party notices
+
+## PSXPackager / Popstation
+
+`server/lib/pbp/writer.js` and the template files `server/lib/pbp/data1.bin`, `data2.bin` and `data3.bin` are ported from [PSXPackager](https://github.com/RupertAvery/PSXPackager), itself based on popstation and popstation-md.
+
+MIT License — Copyright (c) 2020 David Khristepher Santos
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+The PSP loader (DATA.PSP) and PGD.BIN are **not** included. Users supply them from their own PS1 Classic.
+
+## Interface
+
+The stylesheet, layout and most icons are shared with Arca (IanBauters/arca). The duck icon comes from [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers, Apache License 2.0.
+
+## Tools in the Docker image
+
+chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript (AGPL), installed from Ubuntu packages.

@@ -1,0 +1,18 @@
+# PS1 Vault on a Synology NAS (Container Manager → Project → Create, paste this file),
+# or use nas/install.sh from Task Scheduler instead.
+services:
+  ps1_vault:
+    image: ghcr.io/ianbauters/ps1_vault:latest
+    container_name: ps1_vault
+    restart: unless-stopped
+    ports:
+      - "8095:8080"
+    environment:
+      VAULT_PASSWORD: "change-me"        # required for anything beyond a trusted LAN
+      APP_NAME: "PS1 Vault"
+      TZ: Europe/Brussels
+    volumes:
+      - /volume1/docker/ps1_vault/data:/data      # database, disc masters, scans (big)
+      - /volume1/docker/ps1_vault/inbox:/inbox    # drop folders and zips here to import them
+    labels:
+      - com.centurylinklabs.watchtower.enable=true

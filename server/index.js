@@ -1,0 +1,460 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const multer = require('multer');
+const archiver = require('archiver');
+const config = require('./lib/config');
+const store = require('./lib/db');
+const auth = require('./lib/auth');
+const jobs = require('./lib/jobs');
+const discs = require('./lib/discs');
+const scans = require('./lib/scans');
+const importer = require('./lib/importer');
+const settings = require('./lib/settings');
+
+for (const d of [config.mastersDir, config.scansDir, config.cacheDir, config.systemDir, config.tmpDir, config.inboxDir]) fs.mkdirSync(d, { recursive: true });
+// leftovers from an interrupted run
+for (const f of fs.readdirSync(config.tmpDir)) fs.rmSync(path.join(config.tmpDir, f), { recursive: true, force: true });
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+app.use(auth.middleware);
+const upload = multer({ dest: config.tmpDir, limits: { fileSize: 4 * 1024 ** 3 } });
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const id = (req) => Number(req.params.id);
+
+// ---------- jobs ----------
+jobs.register('import', async ({ src, inboxName, editionId, cleanup }, ctx) => {
+  try {
+    const rep = await importer.importSource(src, ctx, { editionId });
+    if (inboxName && rep.skipped.length === 0) importer.archiveInboxItem(inboxName);
+    return rep;
+  } finally {
+    if (cleanup) for (const c of [].concat(cleanup)) fs.rmSync(c, { recursive: true, force: true });
+  }
+});
+jobs.register('pbp', ({ editionId }, ctx) => discs.buildPbp(editionId, ctx).then(() => ({ editionId })));
+jobs.register('chd', async ({ editionId }, ctx) => {
+  const list = store.all('SELECT dump_id FROM edition_discs WHERE edition_id = ? ORDER BY disc_no', editionId);
+  for (const [i, d] of list.entries()) await discs.buildChd(d.dump_id, { progress: (p, m) => ctx.progress((i + p) / list.length, m) });
+  return { editionId };
+});
+jobs.register('verify', async (_, ctx) => {
+  const all = store.all('SELECT id FROM dumps');
+  const bad = [];
+  for (const [i, d] of all.entries()) {
+    ctx.progress(i / all.length, `Checking disc ${i + 1} of ${all.length}`);
+    const r = await discs.verifyDump(d.id);
+    if (!r.ok) bad.push({ dumpId: d.id, problems: r.problems });
+  }
+  store.setting('last_verify', JSON.stringify({ at: new Date().toISOString(), checked: all.length, bad }));
+  return { checked: all.length, bad };
+});
+jobs.register('redump-fetch', (_, ctx) => settings.fetchRedump(ctx));
+jobs.register('redump-file', ({ file }, ctx) => settings.loadRedump(file, ctx).finally(() => fs.rmSync(file, { force: true })));
+
+// ---------- auth ----------
+const VERSION = require('./package.json').version;
+const BUILD = { commit: process.env.VAULT_COMMIT || '', date: process.env.VAULT_BUILD_DATE || '' };
+app.get('/api/health', (req, res) => res.json({ ok: true, app: 'ps1-vault', name: config.appName, version: VERSION, auth_required: auth.required(), authenticated: auth.authed(req) }));
+app.post('/api/login', (req, res) => {
+  if (!auth.checkPassword(req.body?.password)) return res.status(401).json({ error: 'That password isn’t right' });
+  auth.login(res);
+  res.json({ ok: true });
+});
+app.post('/api/logout', (req, res) => {
+  res.clearCookie('session');
+  res.json({ ok: true });
+});
+
+app.get('/api/stats', (req, res) => {
+  let disk = null;
+  try {
+    const st = fs.statfsSync(config.dataDir);
+    disk = { total: st.blocks * st.bsize, free: st.bavail * st.bsize };
+  } catch {
+    /* not available */
+  }
+  const lastVerify = JSON.parse(store.setting('last_verify') || 'null');
+  const verifyJob = store.get("SELECT * FROM jobs WHERE kind = 'verify' AND status IN ('queued','running') ORDER BY id DESC LIMIT 1");
+  res.json({
+    games: store.get('SELECT COUNT(*) n FROM games').n,
+    editions: store.get('SELECT COUNT(*) n FROM editions').n,
+    wanted: store.get('SELECT COUNT(*) n FROM editions WHERE owned = 0').n,
+    discs: store.get('SELECT COUNT(*) n FROM dumps').n,
+    verified: store.get('SELECT COUNT(*) n FROM dumps WHERE verified = 1').n,
+    scans: store.get('SELECT COUNT(*) n FROM scans').n,
+    size: store.get('SELECT COALESCE(SUM(total_size),0) n FROM dumps').n,
+    franchises: store.all('SELECT franchise, COUNT(*) n FROM games GROUP BY franchise'),
+    recent: store.all(`SELECT d.id, d.redump_name, d.verified, d.created_at, g.id AS game_id, g.title, e.region, e.label, e.id AS edition_id
+      FROM dumps d JOIN edition_discs x ON x.dump_id = d.id JOIN editions e ON e.id = x.edition_id JOIN games g ON g.id = e.game_id
+      GROUP BY d.id ORDER BY d.id DESC LIMIT 5`).map((r) => ({ ...r, cover: coverFor([r.edition_id]) })),
+    last_verify: lastVerify,
+    verify_running: verifyJob ? { progress: verifyJob.progress, message: verifyJob.message } : null,
+    disk,
+  });
+});
+
+// ---------- library ----------
+function coverFor(editionIds) {
+  if (!editionIds.length) return null;
+  const s = store.get(`SELECT edition_id, file FROM scans WHERE kind = 'front' AND edition_id IN (${editionIds.map(() => '?').join(',')}) ORDER BY edition_id, id LIMIT 1`, ...editionIds);
+  return s ? `/media/scans/${s.edition_id}/${s.file.replace(/(\.\w+)$/, '_t$1')}` : null;
+}
+
+app.get('/api/games', (req, res) => {
+  const { q: term, franchise, region, wanted } = req.query;
+  let games = store.all('SELECT * FROM games ORDER BY title COLLATE NOCASE');
+  if (franchise) games = games.filter((g) => g.franchise === franchise);
+  if (term) {
+    const t = String(term).toLowerCase();
+    const bySerial = new Set(store.all('SELECT game_id, serial, barcode FROM editions').filter((e) => [e.serial, e.barcode].some((x) => String(x || '').toLowerCase().includes(t))).map((e) => e.game_id));
+    games = games.filter((g) => bySerial.has(g.id) || [g.title, g.developer, g.publisher].some((x) => String(x || '').toLowerCase().includes(t)));
+  }
+  res.json(
+    games.map((g) => {
+      const eds = store.all('SELECT id, label, region, owned FROM editions WHERE game_id = ?', g.id);
+      const ids = eds.map((e) => e.id);
+      const discRows = ids.length ? store.all(`SELECT d.verified FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
+      return {
+        id: g.id,
+        title: g.title,
+        franchise: g.franchise,
+        year: g.year,
+        editions: eds.length,
+        owned: eds.some((e) => e.owned),
+        discs: discRows.length,
+        verified: discRows.length > 0 && discRows.every((d) => d.verified),
+        cover: coverFor(ids),
+        regions: [...new Set(eds.map((e) => e.region).filter(Boolean))],
+        created_at: g.created_at,
+      };
+    })
+      .filter((g) => (!region || g.regions.includes(region)) && (!wanted || !g.owned))
+  );
+});
+
+function editionDetail(e) {
+  const discRows = store.all('SELECT ed.disc_no, d.* FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no', e.id);
+  const scanRows = store.all('SELECT * FROM scans WHERE edition_id = ? ORDER BY page, id', e.id);
+  const sharedWith = (dumpId) => store.all('SELECT e.id, e.label FROM edition_discs x JOIN editions e ON e.id = x.edition_id WHERE x.dump_id = ? AND x.edition_id != ?', dumpId, e.id);
+  const chdReady = discRows.length > 0 && discRows.every((d) => fs.existsSync(path.join(config.cacheDir, 'chd', `${d.id}.chd`)));
+  const pbpReady = fs.existsSync(path.join(config.cacheDir, 'pbp')) && fs.readdirSync(path.join(config.cacheDir, 'pbp')).some((f) => f.startsWith(`ed${e.id}-`) && f.endsWith('.pbp') && f.includes(`-${discRows.map((d) => d.id).join('-')}-`));
+  return {
+    ...e,
+    discs: discRows.map((d) => ({
+      no: d.disc_no,
+      dumpId: d.id,
+      redumpName: d.redump_name,
+      verified: !!d.verified,
+      serial: d.serial,
+      size: d.total_size,
+      sbi: !!d.sbi_file,
+      tracks: store.all('SELECT number, type, file, size, crc32, md5, sha1, matched FROM tracks WHERE dump_id = ? ORDER BY number', d.id),
+      sharedWith: sharedWith(d.id),
+    })),
+    scans: scanRows.map((s) => ({
+      id: s.id,
+      kind: s.kind,
+      page: s.page,
+      url: `/media/scans/${e.id}/${s.file}`,
+      thumb: `/media/scans/${e.id}/${s.file.replace(/(\.\w+)$/, '_t$1')}`,
+      original: s.original ? `/media/scans/${e.id}/orig/${encodeURIComponent(s.original)}` : null,
+      width: s.width,
+      height: s.height,
+      dpi: s.dpi,
+    })),
+    booklet: fs.existsSync(path.join(config.scansDir, String(e.id), 'booklet.pdf')) ? `/media/scans/${e.id}/booklet.pdf` : null,
+    downloads: { chdReady, pbpReady, loader: Object.values(settings.loaderStatus()).every((l) => l.present) },
+  };
+}
+
+app.get('/api/games/:id', (req, res) => {
+  const g = store.get('SELECT * FROM games WHERE id = ?', id(req));
+  if (!g) return res.status(404).json({ error: 'Not found' });
+  const eds = store.all('SELECT * FROM editions WHERE game_id = ? ORDER BY id', g.id).map(editionDetail);
+  res.json({ ...g, editions: eds });
+});
+
+const GAME_FIELDS = ['title', 'franchise', 'year', 'publisher', 'developer', 'notes'];
+const EDITION_FIELDS = ['label', 'region', 'languages', 'serial', 'barcode', 'owned', 'cond_disc', 'cond_case', 'cond_booklet', 'notes', 'game_id'];
+function patch(table, fields, rowId, body) {
+  const keys = Object.keys(body || {}).filter((k) => fields.includes(k));
+  if (!keys.length) return;
+  store.run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => (body[k] === '' ? null : body[k])), rowId);
+}
+
+app.post('/api/games', (req, res) => {
+  const title = (req.body?.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Give the game a title' });
+  const { lastInsertRowid } = store.run('INSERT INTO games(title, franchise) VALUES(?, ?)', title, req.body.franchise || 'Disney');
+  store.run("INSERT INTO editions(game_id, label, region) VALUES(?, 'Original', 'PAL')", lastInsertRowid);
+  res.json({ id: Number(lastInsertRowid) });
+});
+app.patch('/api/games/:id', (req, res) => {
+  patch('games', GAME_FIELDS, id(req), req.body);
+  res.json({ ok: true });
+});
+app.delete('/api/games/:id', (req, res) => {
+  const hasDiscs = store.get('SELECT COUNT(*) n FROM edition_discs x JOIN editions e ON e.id = x.edition_id WHERE e.game_id = ?', id(req)).n;
+  if (hasDiscs) return res.status(400).json({ error: 'This game has ripped discs. Move or remove those editions first.' });
+  for (const e of store.all('SELECT id FROM editions WHERE game_id = ?', id(req))) fs.rmSync(path.join(config.scansDir, String(e.id)), { recursive: true, force: true });
+  store.run('DELETE FROM games WHERE id = ?', id(req));
+  res.json({ ok: true });
+});
+app.post('/api/games/:id/merge', (req, res) => {
+  const into = Number(req.body?.into);
+  if (!into || into === id(req) || !store.get('SELECT 1 x FROM games WHERE id = ?', into)) return res.status(400).json({ error: 'Pick another game to merge into' });
+  store.tx(() => {
+    store.run('UPDATE editions SET game_id = ? WHERE game_id = ?', into, id(req));
+    store.run('DELETE FROM games WHERE id = ?', id(req));
+  });
+  res.json({ id: into });
+});
+
+app.post('/api/games/:id/editions', (req, res) => {
+  const { lastInsertRowid } = store.run('INSERT INTO editions(game_id, label, region) VALUES(?, ?, ?)', id(req), req.body?.label || 'Platinum', req.body?.region || 'PAL');
+  res.json({ id: Number(lastInsertRowid) });
+});
+app.patch('/api/editions/:id', (req, res) => {
+  patch('editions', EDITION_FIELDS, id(req), req.body);
+  res.json({ ok: true });
+});
+app.delete('/api/editions/:id', (req, res) => {
+  const e = store.get('SELECT * FROM editions WHERE id = ?', id(req));
+  if (!e) return res.json({ ok: true });
+  const left = store.get('SELECT COUNT(*) n FROM editions WHERE game_id = ?', e.game_id).n;
+  if (left <= 1) return res.status(400).json({ error: 'A game needs at least one edition. Delete the game instead.' });
+  store.run('DELETE FROM edition_discs WHERE edition_id = ?', e.id);
+  store.run('DELETE FROM editions WHERE id = ?', e.id);
+  fs.rmSync(path.join(config.scansDir, String(e.id)), { recursive: true, force: true });
+  res.json({ ok: true });
+});
+// Share the discs of another edition (identical Platinum pressings).
+app.post('/api/editions/:id/share-discs', (req, res) => {
+  const from = Number(req.body?.from);
+  const rows = store.all('SELECT disc_no, dump_id FROM edition_discs WHERE edition_id = ?', from);
+  if (!rows.length) return res.status(400).json({ error: 'That edition has no discs' });
+  for (const r of rows) store.run('INSERT INTO edition_discs(edition_id, disc_no, dump_id) VALUES(?,?,?) ON CONFLICT(edition_id, disc_no) DO UPDATE SET dump_id = excluded.dump_id', id(req), r.disc_no, r.dump_id);
+  res.json({ ok: true });
+});
+app.delete('/api/editions/:id/discs/:no', (req, res) => {
+  store.run('DELETE FROM edition_discs WHERE edition_id = ? AND disc_no = ?', id(req), Number(req.params.no));
+  res.json({ ok: true, note: 'The rip stays in the vault; it is only unlinked from this edition.' });
+});
+
+// ---------- scans ----------
+app.post('/api/editions/:id/upload', upload.array('files', 200), (req, res) => {
+  if (!req.files?.length) return res.status(400).json({ error: 'No files received' });
+  const dir = fs.mkdtempSync(path.join(config.tmpDir, 'up-'));
+  for (const f of req.files) fs.renameSync(f.path, path.join(dir, path.basename(f.originalname)));
+  const ed = store.get('SELECT g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', id(req));
+  const jobId = jobs.enqueue('import', `Upload to ${ed?.title || 'edition'} (${Date.now()})`, { src: dir, editionId: id(req), cleanup: dir });
+  res.json({ jobId });
+});
+app.patch('/api/scans/:id', wrap(async (req, res) => {
+  const s = store.get('SELECT * FROM scans WHERE id = ?', id(req));
+  if (!s) return res.status(404).json({ error: 'Not found' });
+  const kind = req.body?.kind || s.kind;
+  const page = req.body?.page !== undefined ? req.body.page : s.page;
+  if (kind !== s.kind && (kind === 'disc' || s.kind === 'disc') && s.original) {
+    // re-process from the original so the disc cut-out is made (or undone)
+    const orig = path.join(scans.edDir(s.edition_id), 'orig', s.original);
+    const tmp = path.join(config.tmpDir, `re-${s.id}-${s.original}`);
+    fs.copyFileSync(orig, tmp);
+    scans.deleteScan(s.id);
+    await scans.addImage(s.edition_id, tmp, kind, page);
+    fs.rmSync(tmp, { force: true });
+  } else {
+    store.run('UPDATE scans SET kind = ?, page = ? WHERE id = ?', kind, page, s.id);
+  }
+  if (kind === 'booklet_page' || s.kind === 'booklet_page') await scans.buildBookletPdf(s.edition_id);
+  res.json({ ok: true });
+}));
+app.delete('/api/scans/:id', wrap(async (req, res) => {
+  const s = store.get('SELECT * FROM scans WHERE id = ?', id(req));
+  if (!s) return res.json({ ok: true });
+  scans.deleteScan(s.id);
+  if (s.kind === 'booklet_page') await scans.buildBookletPdf(s.edition_id);
+  res.json({ ok: true });
+}));
+
+app.get('/media/scans/:ed/:file', (req, res) => sendInside(res, path.join(config.scansDir, req.params.ed), req.params.file));
+app.get('/media/scans/:ed/orig/:file', (req, res) => sendInside(res, path.join(config.scansDir, req.params.ed, 'orig'), req.params.file, true));
+
+function sendInside(res, dir, file, download = false) {
+  const full = path.resolve(dir, file);
+  if (!full.startsWith(path.resolve(dir) + path.sep) || !fs.existsSync(full)) return res.status(404).end();
+  if (download) res.attachment(path.basename(full));
+  res.sendFile(full, { maxAge: '7d' });
+}
+
+// ---------- downloads ----------
+function editionWithDiscs(editionId) {
+  const e = store.get('SELECT e.*, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', editionId);
+  const list = store.all('SELECT ed.disc_no, d.* FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no', editionId);
+  return { e, list };
+}
+
+function zipResponse(res, name) {
+  res.attachment(name);
+  const z = archiver('zip', { store: true });
+  z.on('error', (err) => res.destroy(err));
+  z.pipe(res);
+  return z;
+}
+
+app.get('/download/edition/:id/bincue', (req, res) => {
+  const { e, list } = editionWithDiscs(id(req));
+  if (!e || !list.length) return res.status(404).json({ error: 'No ripped discs' });
+  const base = discs.safeName(list[0].redump_name?.replace(/\s*\(Disc \d+\)/, '') || e.title);
+  const z = zipResponse(res, `${base}.zip`);
+  for (const d of list) {
+    const { folder } = discs.dumpPaths(d.id);
+    const sub = list.length > 1 ? `Disc ${d.disc_no}/` : '';
+    for (const f of fs.readdirSync(folder)) z.file(path.join(folder, f), { name: sub + f });
+  }
+  z.finalize();
+});
+
+app.post('/api/editions/:id/build/:kind', (req, res) => {
+  const kind = req.params.kind;
+  if (!['pbp', 'chd'].includes(kind)) return res.status(400).json({ error: 'Unknown format' });
+  const { e, list } = editionWithDiscs(id(req));
+  if (!e || !list.length) return res.status(400).json({ error: 'This edition has no ripped discs yet' });
+  const jobId = jobs.enqueue(kind, `${kind === 'pbp' ? 'PSP file' : 'DuckStation file'}: ${e.title} (${e.label || ''})`, { editionId: e.id });
+  res.json({ jobId });
+});
+
+app.get('/download/edition/:id/psp', (req, res) => {
+  const { e, list } = editionWithDiscs(id(req));
+  if (!e || !list.length) return res.status(404).end();
+  const dir = path.join(config.cacheDir, 'pbp');
+  const key = `ed${e.id}-${list.map((d) => d.id).join('-')}-`;
+  const file = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(key) && f.endsWith('.pbp'));
+  if (!file) return res.status(409).json({ error: 'Make the PSP file first' });
+  const folder = (list[0].serial || e.serial || 'GAME').replace('-', '');
+  const z = zipResponse(res, `${folder} - ${discs.safeName(e.title)} (PSP).zip`);
+  z.file(path.join(dir, file), { name: `${folder}/EBOOT.PBP` });
+  z.finalize();
+});
+
+app.get('/download/edition/:id/duckstation', (req, res) => {
+  const { e, list } = editionWithDiscs(id(req));
+  if (!e || !list.length) return res.status(404).end();
+  const chds = list.map((d) => ({ d, f: path.join(config.cacheDir, 'chd', `${d.id}.chd`) }));
+  if (!chds.every((c) => fs.existsSync(c.f))) return res.status(409).json({ error: 'Make the DuckStation file first' });
+  const base = discs.safeName(e.title);
+  const sbis = chds.filter((c) => c.d.sbi_file);
+  if (chds.length === 1 && !sbis.length) {
+    return res.download(chds[0].f, `${base}.chd`);
+  }
+  const z = zipResponse(res, `${base} (DuckStation).zip`);
+  const names = [];
+  for (const c of chds) {
+    const n = chds.length > 1 ? `${base} (Disc ${c.d.disc_no})` : base;
+    z.file(c.f, { name: `${n}.chd` });
+    names.push(`${n}.chd`);
+    if (c.d.sbi_file) z.file(path.join(config.mastersDir, c.d.folder, c.d.sbi_file), { name: `${n}.sbi` });
+  }
+  if (chds.length > 1) z.append(names.join('\n') + '\n', { name: `${base}.m3u` });
+  z.finalize();
+});
+
+// ---------- import ----------
+app.get('/api/inbox', (req, res) => res.json({ path: config.inboxDir, items: importer.listInbox() }));
+app.post('/api/inbox/import', (req, res) => {
+  const names = (req.body?.names || importer.listInbox().map((i) => i.name)).filter((n) => !n.includes('/') && !n.includes('..'));
+  const ids = names.filter((n) => fs.existsSync(path.join(config.inboxDir, n))).map((n) => jobs.enqueue('import', `Import ${n}`, { src: path.join(config.inboxDir, n), inboxName: n }));
+  res.json({ jobs: ids });
+});
+app.post('/api/upload', upload.array('files', 500), (req, res) => {
+  if (!req.files?.length) return res.status(400).json({ error: 'No files received' });
+  // One archive per job; loose files together form one set.
+  const archives = req.files.filter((f) => /\.(zip|7z|rar)$/i.test(f.originalname));
+  const loose = req.files.filter((f) => !archives.includes(f));
+  const ids = [];
+  for (const a of archives) {
+    const dir = fs.mkdtempSync(path.join(config.tmpDir, 'up-'));
+    const p = path.join(dir, path.basename(a.originalname));
+    fs.renameSync(a.path, p);
+    ids.push(jobs.enqueue('import', `Import ${a.originalname}`, { src: p, cleanup: dir }));
+  }
+  if (loose.length) {
+    const set = (req.body.name || path.basename(loose[0].originalname, path.extname(loose[0].originalname))).replace(/[\\/]/g, '_');
+    const dir = fs.mkdtempSync(path.join(config.tmpDir, 'up-'));
+    const target = path.join(dir, set);
+    fs.mkdirSync(target);
+    for (const f of loose) fs.renameSync(f.path, path.join(target, path.basename(f.originalname)));
+    ids.push(jobs.enqueue('import', `Import ${set} (${Date.now()})`, { src: target, cleanup: dir }));
+  }
+  res.json({ jobs: ids });
+});
+
+app.get('/api/jobs', (req, res) => {
+  res.json(store.all("SELECT * FROM jobs WHERE status IN ('queued','running') OR updated_at > datetime('now', '-1 day') ORDER BY id DESC LIMIT 50").map((j) => ({ ...j, result: j.result ? JSON.parse(j.result) : null })));
+});
+
+// ---------- settings ----------
+app.get('/api/settings', (req, res) => {
+  res.json({
+    appName: config.appName,
+    version: VERSION,
+    build: BUILD,
+    data_dir: config.dataDir,
+    inbox_dir: config.inboxDir,
+    auth_required: auth.required(),
+    redump: JSON.parse(store.setting('redump_info') || 'null'),
+    redumpRows: store.get('SELECT COUNT(*) n FROM redump').n,
+    loader: settings.loaderStatus(),
+    apiToken: auth.apiToken(),
+  });
+});
+app.post('/api/settings/redump/fetch', (req, res) => res.json({ jobId: jobs.enqueue('redump-fetch', 'Update the Redump list') }));
+app.post('/api/settings/redump/upload', upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file received' });
+  const p = req.file.path + path.extname(req.file.originalname);
+  fs.renameSync(req.file.path, p);
+  res.json({ jobId: jobs.enqueue('redump-file', `Load Redump list ${req.file.originalname}`, { file: p }) });
+});
+app.post('/api/settings/loader', upload.array('files', 5), (req, res) => {
+  try {
+    const saved = [];
+    for (const f of req.files || []) {
+      saved.push(...settings.saveLoader(f.path, f.originalname));
+      fs.rmSync(f.path, { force: true });
+    }
+    res.json({ saved, loader: settings.loaderStatus() });
+  } catch (e) {
+    for (const f of req.files || []) fs.rmSync(f.path, { force: true });
+    res.status(400).json({ error: e.message });
+  }
+});
+app.post('/api/settings/verify', (req, res) => res.json({ jobId: jobs.enqueue('verify', 'Check all discs') }));
+
+// Compact list for the phone app.
+app.get('/api/collection', (req, res) => {
+  const rows = store.all('SELECT e.id, e.game_id, g.title, g.franchise, e.label, e.region, e.languages, e.serial, e.barcode, e.owned FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title');
+  res.json({ updated: new Date().toISOString(), editions: rows.map((r) => ({ ...r, owned: !!r.owned })) });
+});
+
+// ---------- front end ----------
+const PAGE = () => fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replace(/__APP_NAME__/g, config.appName.replace(/[<>&"]/g, ''));
+app.get(['/', '/index.html'], (req, res) => res.type('html').set('Cache-Control', 'no-cache').send(PAGE()));
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+app.use((err, req, res, _next) => {
+  console.error(err);
+  res.status(500).json({ error: err.message || 'Something went wrong' });
+});
+
+app.listen(config.port, () => {
+  console.log(`[vault] v${VERSION} on :${config.port}  data=${config.dataDir}  inbox=${config.inboxDir}`);
+  if (!auth.required()) console.log('[vault] VAULT_PASSWORD is not set — anyone on your network can open the vault.');
+});

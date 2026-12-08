@@ -1,0 +1,25 @@
+{
+  "name": "ps1-vault",
+  "version": "0.2.0",
+  "description": "Self-hosted vault for PS1 discs: rips, scans and PSP/DuckStation downloads",
+  "main": "index.js",
+  "directories": {
+    "lib": "lib"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.22.3",
+    "multer": "^2.5.0",
+    "sharp": "^0.35.6"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}
