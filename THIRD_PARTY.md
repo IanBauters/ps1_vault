@@ -21,3 +21,7 @@ The stylesheet, layout and most icons are shared with Arca (IanBauters/arca). Th
 ## Tools in the Docker image
 
 chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript (AGPL), installed from Ubuntu packages.
+
+## PlayStation DataCenter
+
+Game information, covers and screenshots are fetched at runtime from [psxdatacenter.com](https://psxdatacenter.com) and stored only on your own NAS. The site states its content may be reused as long as the source is mentioned; the vault shows "PlayStation DataCenter" next to everything it fetched. Covers and screenshots remain the property of their owners.

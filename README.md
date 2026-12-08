@@ -6,7 +6,7 @@ A self-hosted vault for your PS1 discs. Keep a perfect copy of every disc, its s
 - **PSP**: an `EBOOT.PBP`, made on request (multi-disc games become one file)
 - **DuckStation**: a CHD, made on request (multi-disc games get an `.m3u`)
 
-Rips are checked against the Redump list, so you know each copy is bit-perfect.
+Rips are checked against the Redump list, so you know each copy is bit-perfect. Game info, covers and screenshots are looked up by serial on [PlayStation DataCenter](https://psxdatacenter.com), so even an unverified rip gets its proper name.
 
 *"PS1 Vault" is a working name. Change it any time with the `APP_NAME` setting.*
 
@@ -31,6 +31,12 @@ Everything lives in `/volume1/docker/ps1_vault`:
 | `inbox` | Drop folders or zips here to import them |
 
 For Hyper Backup, back up `data` and leave out `data/cache` and `data/tmp`.
+
+## PlayStation DataCenter
+
+After every import (and when you type a serial), the vault looks the edition up on psxdatacenter.com and fills in what's still empty: title (only for rips without a Redump match, and never one you typed yourself), developer, publisher, year, genre, languages, description, players, memory card blocks, and the other regional releases. It also fetches the hi-res covers, the disc print and the screenshots. Your own scans always win: uploading your own front replaces the fetched one. Fetched images carry a PSXDC label.
+
+The vault reads the site's three game lists once a week and then one page per game, one request at a time with a pause in between, and keeps a copy of everything. Turn automatic lookups off, or look up everything at once, in **Settings → PlayStation DataCenter**.
 
 ## First steps
 
@@ -59,6 +65,7 @@ A scan-only zip is matched to a game by its name (`Magical_Racing_Tour.zip` find
 | `PORT` | `8080` | Port inside the container. |
 | `DATA_DIR` | `/data` | Database, disc masters, scans, cache. |
 | `INBOX_DIR` | `/inbox` | Folder watched by the Import page. |
+| `PSXDC_DELAY_MS` | `1500` | Pause between requests to PlayStation DataCenter. |
 
 The vault is meant for your LAN or Tailscale. Don't forward its port to the internet.
 

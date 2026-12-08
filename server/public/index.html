@@ -379,6 +379,19 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .thumb { border: 0; padding: 0; background: var(--tile); border-radius: 10px; aspect-ratio: 1; overflow: hidden; position: relative; display: grid; place-items: center; }
 .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .thumb.disc { background: transparent; }
+.thumb .src { position: absolute; right: 5px; top: 5px; font-size: 9.5px; font-weight: 700; letter-spacing: .03em; padding: 1px 6px; border-radius: 99px; background: rgba(0,0,0,.55); color: #fff; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.shots .thumb { aspect-ratio: 4/3; background: #000; }
+.shots .thumb img { object-fit: cover; }
+.desc { white-space: pre-line; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); margin: 0; }
+.desc.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.src-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 12px; flex-wrap: wrap; }
+.src-line a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.rel { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.rel:first-of-type { border-top: 0; }
+.rel .t { flex: 1; min-width: 0; }
+.rel .t b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rel .t span { color: var(--muted); font-size: 12px; }
 .thumb .lbl { position: absolute; left: 6px; bottom: 6px; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: rgba(0,0,0,.55); color: #fff; }
 .thumb.more { color: var(--accent); font-weight: 600; font-size: 13px; background: var(--accent-soft); }
 .booklet-cover { width: 100%; aspect-ratio: 1; border-radius: var(--r-md); overflow: hidden; background: var(--tile); border: 0; padding: 0; display: block; margin-bottom: 12px; cursor: zoom-in; }
@@ -454,7 +467,7 @@ const APP_NAME = document.title;
 const FRANCHISES = [{ id: 'Disney', icon: 'castle', hue: 220 }, { id: 'Pixar', icon: 'lamp', hue: 35 }, { id: 'Star Wars', icon: 'saber', hue: 0 }];
 const REGIONS = ['PAL', 'NTSC-U', 'NTSC-J'];
 const CONDITIONS = ['', 'Mint', 'Very good', 'Good', 'Fair', 'Poor'];
-const KIND_LABEL = { front: 'Front', back: 'Back', spine: 'Spine', disc: 'Disc print', disc_bottom: 'Disc bottom', inlay: 'Inlay', booklet_page: 'Booklet page', other: 'Other' };
+const KIND_LABEL = { front: 'Front', back: 'Back', spine: 'Spine', disc: 'Disc print', disc_bottom: 'Disc bottom', inlay: 'Inlay', booklet_page: 'Booklet page', screenshot: 'Screenshot', other: 'Other' };
 const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'other'];
 const frOf = (id) => FRANCHISES.find(f => f.id === id) || FRANCHISES[0];
 
@@ -733,6 +746,8 @@ const Views = {
         <section>
           <div class="sec-h"><h3>Editions</h3></div>
           ${g.editions.map(e => editionCard(e, g)).join('')}
+          ${gameScreens(g).length ? `<div class="sec-h" style="margin-top:22px"><h3>Screenshots</h3><span class="hint">from PlayStation DataCenter</span></div>
+            <div class="shots">${gameScreens(g).map((s, i) => `<button class="thumb" data-act="shots" data-i="${i}"><img src="${esc(s.thumb)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
         </section>
         <aside>${sidePanels(g)}</aside>
       </div>`;
@@ -788,6 +803,12 @@ const Views = {
         <div class="compat"><div><b>DATA.PSP</b><span>The loader that starts the game</span></div>${ld('DATA.PSP')}</div>
         <div class="compat" style="margin-bottom:12px"><div><b>PGD.BIN</b><span>Goes at the end of every EBOOT</span></div>${ld('PGD.BIN')}</div>
         <button class="btn ghost sm" data-act="loader-upload">${ic('upload')} Add files</button><input type="file" id="ldIn" multiple hidden></div>
+      <div class="panel"><div class="panel-h"><h3>PlayStation DataCenter</h3></div>
+        <p>Fills in game info, covers and screenshots by serial from <a href="${esc(s.psxdc.base)}" target="_blank" rel="noopener" style="color:var(--accent)">psxdatacenter.com</a>, a community site. Your own scans always come first; fetched images are marked PSXDC. The vault asks for one page at a time and keeps a copy, so the site isn't hammered.</p>
+        <dl class="kv" style="margin:0 0 14px"><dt>Game lists</dt><dd>${s.psxdc.index ? `${Number(s.psxdc.index.entries).toLocaleString('en-GB')} serials · ${fmtDate(s.psxdc.index.updated)}` : 'Not read yet'}</dd><dt>Pages kept</dt><dd class="num">${s.psxdc.pages}</dd></dl>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><span style="font-size:13.5px;font-weight:500">Look up new imports automatically</span><div class="seg" role="group"><button class="${s.psxdc.auto ? 'on' : ''}" data-act="psxdc-auto" data-on="1">On</button><button class="${s.psxdc.auto ? '' : 'on'}" data-act="psxdc-auto" data-on="0">Off</button></div></div>
+        <button class="btn soft sm" data-act="psxdc-all">${ic('refresh')} Look up all games</button>
+        <button class="btn ghost sm" data-act="psxdc-index">Update the lists</button></div>
       <div class="panel"><div class="panel-h"><h3>Integrity check</h3></div>
         <p>Re-reads every disc master and compares it with the checksums recorded at import. Run it after moving disks or every few months to catch bit rot early.</p>
         <div id="verifyBox">${verifyBox(st)}</div></div>
@@ -812,8 +833,15 @@ const Views = {
 };
 
 /* ============ game page parts ============ */
+const coverScans = (e) => e.scans.filter(s => s.kind !== 'booklet_page' && s.kind !== 'screenshot').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.source === 'psxdc') - (b.source === 'psxdc') || (a.page || 0) - (b.page || 0));
+const srcBadge = (s) => s.source === 'psxdc' ? '<span class="src" title="From PlayStation DataCenter">PSXDC</span>' : '';
+function gameScreens(g) {
+  const seen = new Set();
+  return g.editions.flatMap(e => e.scans.filter(s => s.kind === 'screenshot')).sort((a, b) => (a.page || 0) - (b.page || 0)).filter(s => { if (seen.has(s.url)) return false; seen.add(s.url); return true; });
+}
+
 function editionCard(e, g) {
-  const covers = e.scans.filter(s => s.kind !== 'booklet_page').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  const covers = coverScans(e);
   const pages = e.scans.filter(s => s.kind === 'booklet_page');
   const verified = e.discs.length && e.discs.every(d => d.verified);
   const others = g.editions.filter(x => x.id !== e.id && x.discs.length);
@@ -844,7 +872,7 @@ function editionCard(e, g) {
       : e.owned ? `<div class="empty-files" data-act="upload" data-id="${e.id}" style="cursor:pointer">${ic('upload')} Upload the rip (BIN/CUE or CHD), scans or booklet for this edition</div>
         ${others.length ? `<div class="incl"><span class="hint">Same disc as</span>${others.map(o => `<button class="pill grey" style="border:0;cursor:pointer" data-act="share" data-id="${e.id}" data-from="${o.id}">${esc(edName(o))}</button>`).join('')}</div>` : ''}` : ''}
     ${covers.length || pages.length ? `<div class="sub-h"><span>Scans</span>${pages.length ? `<button class="link" data-act="booklet" data-id="${e.id}">${ic('book', 'i" style="width:15px;height:15px;vertical-align:-3px')} Booklet · ${pages.length} pages</button>` : ''}</div>
-      <div class="thumbs">${covers.map(s => `<button class="thumb ${s.kind === 'disc' ? 'disc' : ''}" data-act="view-scan" data-id="${s.id}" data-ed="${e.id}" title="${esc(KIND_LABEL[s.kind])}"><img src="${esc(s.thumb)}" alt="" loading="lazy"><span class="lbl">${esc(KIND_LABEL[s.kind])}</span></button>`).join('')}
+      <div class="thumbs">${covers.map(s => `<button class="thumb ${s.kind === 'disc' ? 'disc' : ''}" data-act="view-scan" data-id="${s.id}" data-ed="${e.id}" title="${esc(KIND_LABEL[s.kind])}"><img src="${esc(s.thumb)}" alt="" loading="lazy"><span class="lbl">${esc(KIND_LABEL[s.kind])}</span>${srcBadge(s)}</button>`).join('')}
         ${pages.length ? `<button class="thumb" data-act="booklet" data-id="${e.id}"><img src="${esc(pages[0].thumb)}" alt="" loading="lazy"><span class="lbl">Booklet</span></button>` : ''}</div>` : ''}
   </article>`;
 }
@@ -854,6 +882,7 @@ function sidePanels(g) {
   if (!e) return '';
   S.edition[g.id] = e.id;
   const pages = e.scans.filter(s => s.kind === 'booklet_page');
+  const x = e.psxdc || g.editions.map(y => y.psxdc).find(y => y?.status === 'found');
   const tabs = g.editions.length > 1 ? `<div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${g.editions.map(x => `<button class="${x.id === e.id ? 'on' : ''}" data-act="side-ed" data-id="${x.id}">${esc(edName(x))}</button>`).join('')}</div>` : '';
   return `
     <div class="panel upd-panel avail" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
@@ -872,16 +901,34 @@ function sidePanels(g) {
     <div class="panel"><div class="panel-h"><h3>Condition</h3></div>
       ${g.editions.length > 1 ? `<p class="hint" style="margin:-6px 0 10px">${esc(edName(e))}</p>` : ''}
       <div class="cond">${[['cond_disc', 'Disc'], ['cond_case', 'Case'], ['cond_booklet', 'Booklet']].map(([k, l]) => `<div class="f"><label>${l}</label><select data-cond="${k}" data-id="${e.id}">${CONDITIONS.map(c => `<option ${e[k] === c ? 'selected' : ''} value="${c}">${c || '—'}</option>`).join('')}</select></div>`).join('')}</div></div>
+    ${x?.description ? `<div class="panel"><div class="panel-h"><h3>Description</h3></div><p class="desc clamp" id="descText">${esc(x.description)}</p><button class="link" data-act="more-desc" style="margin-top:6px">Read more</button></div>` : ''}
     <div class="panel"><div class="panel-h"><h3>About</h3></div>
       ${g.notes ? `<p class="about">${esc(g.notes)}</p>` : ''}
       <dl class="kv" style="${g.notes ? '' : 'margin-top:0'}">
+        ${g.genre ? `<dt>Genre</dt><dd>${esc(g.genre)}</dd>` : ''}
+        ${x?.released ? `<dt>Released</dt><dd>${esc(x.released)}</dd>` : ''}
+        ${x?.players ? `<dt>Players</dt><dd>${esc(x.players)}</dd>` : ''}
+        ${x?.memoryBlocks ? `<dt>Memory card</dt><dd>${esc(x.memoryBlocks)}</dd>` : ''}
+        ${x?.vibration ? `<dt>Vibration</dt><dd>${esc(x.vibration)}</dd>` : ''}
         <dt>Serial</dt><dd class="mono">${esc(e.serial || '—')}</dd>
         ${e.barcode ? `<dt>Barcode</dt><dd class="mono">${esc(e.barcode)}</dd>` : ''}
         <dt>Region</dt><dd>${esc(e.region || '—')}</dd>
         ${e.languages ? `<dt>Languages</dt><dd>${esc(e.languages)}</dd>` : ''}
         <dt>Folder</dt><dd class="mono">${e.discs.length ? e.discs.map(d => `masters/${d.dumpId}/`).join(', ') : '—'}</dd>
         <dt>Added</dt><dd>${fmtDate(e.created_at)}</dd>
-      </dl></div>`;
+      </dl>
+      ${x?.languageNote ? `<p class="hint" style="margin:10px 0 0">${esc(x.languageNote)}</p>` : ''}
+      <div class="src-line">${psxdcStatus(e)}<button class="link" data-act="psxdc-refresh" data-id="${e.id}">${x?.status === 'found' ? 'Refresh' : 'Look up now'}</button></div></div>
+    ${x?.others?.length ? `<div class="panel"><div class="panel-h"><h3>Other releases</h3><span class="pill grey num">${x.others.length}</span></div>
+      ${x.others.map(o => { const have = g.editions.find(y => y.serial === o.serial); return `<div class="rel"><div class="t"><b>${esc(o.title)}</b><span class="mono">${esc(o.serial)}</span> <span>· ${esc(o.region || '')}</span></div>${have ? `<span class="pill ${have.owned ? 'good' : 'warn'}">${have.owned ? 'In vault' : 'Wanted'}</span>` : `<button class="btn ghost sm" data-act="add-release" data-serial="${esc(o.serial)}" data-region="${esc(o.region || '')}" title="Add to this game as a wanted edition">${ic('plus')} Want</button>`}</div>`; }).join('')}
+      <p class="hint" style="margin:10px 0 0">From PlayStation DataCenter. “Want” adds it as an edition you're still looking for.</p></div>` : ''}`;
+}
+function psxdcStatus(e) {
+  const x = e.psxdc;
+  if (!x) return '<span>Add a serial to look this edition up on PlayStation DataCenter.</span>';
+  if (x.status === 'found') return `<span>Info from <a href="${esc(x.url)}" target="_blank" rel="noopener">PlayStation DataCenter</a> · ${ago(x.fetched)}</span>`;
+  if (x.status === 'missing') return `<span>${esc(x.serial)} isn't on PlayStation DataCenter yet.</span>`;
+  return `<span>Not looked up on PlayStation DataCenter yet.</span>`;
 }
 
 /* ============ modals (Arca's) ============ */
@@ -929,6 +976,7 @@ const GAME_FIELDS = [
   { name: 'title', label: 'Title', ph: 'Walt Disney World Quest: Magical Racing Tour', full: true, required: true },
   { name: 'franchise', label: 'Collection', type: 'select', options: FRANCHISES.map(f => f.id) },
   { name: 'year', label: 'Year', ph: '2000', inputmode: 'numeric' },
+  { name: 'genre', label: 'Genre', ph: 'Action / Platformer' },
   { name: 'developer', label: 'Developer', ph: 'Crystal Dynamics' },
   { name: 'publisher', label: 'Publisher', ph: 'Disney Interactive' },
   { name: 'notes', label: 'Notes', type: 'textarea', full: true, ph: 'Where you found it, what makes this one special, anything future-you should know.' },
@@ -1128,11 +1176,18 @@ document.addEventListener('click', async (e) => {
       case 'edit-edition': editionModal(S.game.editions.find(x => x.id === id)); break;
       case 'del-edition': { const ed = S.game.editions.find(x => x.id === id); confirmBox(`Delete ${edName(ed)}?`, `${ed.scans.length} scan${ed.scans.length === 1 ? '' : 's'} are removed. Ripped discs stay in the vault.`, 'Delete edition', async () => { await api('DELETE', 'api/editions/' + id); toast('Edition deleted'); render(); }); break; }
       case 'upload': uploadModal(id); break;
+      case 'shots': viewer(gameScreens(S.game), Number(el.dataset.i), { single: true }); break;
+      case 'more-desc': { const d = $('#descText'); d.classList.toggle('clamp'); el.textContent = d.classList.contains('clamp') ? 'Read more' : 'Show less'; break; }
+      case 'psxdc-refresh': { const r = await api('POST', `api/editions/${id}/psxdc`); toast('Looking it up on PlayStation DataCenter…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { const res = j.result || {}; toast(res.found ? `Found ${res.title}${res.images ? ` · ${res.images} images` : ''}` : (res.reason || 'Not found')); if (S.route.v === 'game') { if (res.gameId && res.gameId !== S.game.id) go('game', { id: res.gameId }); else render(); } refreshChrome(); } else if (j.status === 'failed') toast(j.message); }); break; }
+      case 'add-release': { const r = await api('POST', `api/games/${S.game.id}/editions`, { label: 'Original', region: el.dataset.region || null, serial: el.dataset.serial, owned: 0 }); toast('Added as wanted'); S.edition[S.game.id] = r.id; render(); break; }
+      case 'psxdc-auto': await api('POST', 'api/psxdc/settings', { auto: el.dataset.on === '1' }); render(); break;
+      case 'psxdc-index': { const r = await api('POST', 'api/psxdc/index'); toast('Reading the PlayStation DataCenter lists…'); watchJob(r.jobId, (j) => { toast(j.status === 'done' ? `${j.result?.entries?.toLocaleString('en-GB')} games listed` : j.message); if (S.route.v === 'settings') render(); }); break; }
+      case 'psxdc-all': { const r = await api('POST', 'api/psxdc/lookup-all'); toast('Looking up all games…'); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(`${j.result.found} found, ${j.result.images} images added`); else if (j.status === 'failed') toast(j.message); refreshChrome(); if (S.route.v === 'settings') render(); }); break; }
       case 'get': await getDownload(el.dataset.kind, id); break;
       case 'share': await api('POST', `api/editions/${id}/share-discs`, { from: Number(el.dataset.from) }); toast('Linked to the same disc'); render(); break;
       case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;
       case 'side-ed': S.edition[S.game.id] = id; $('aside').innerHTML = sidePanels(S.game); break;
-      case 'view-scan': { const ed = S.game.editions.find(x => x.id === Number(el.dataset.ed)); const list = ed.scans.filter(s => s.kind !== 'booklet_page').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)); viewer(list, list.findIndex(s => s.id === id), { single: true, edit: true }); break; }
+      case 'view-scan': { const ed = S.game.editions.find(x => x.id === Number(el.dataset.ed)); const list = coverScans(ed); viewer(list, list.findIndex(s => s.id === id), { single: true, edit: true }); break; }
       case 'booklet': { const ed = S.game.editions.find(x => x.id === id); viewer(ed.scans.filter(s => s.kind === 'booklet_page'), Number(el.dataset.page || 0)); break; }
       case 'import-all': case 'import-one': {
         const r = await api('POST', 'api/inbox/import', act === 'import-one' ? { names: [el.dataset.name] } : {});

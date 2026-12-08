@@ -167,7 +167,7 @@ function loaderFiles() {
 }
 
 async function pbpImages(editionId, title) {
-  const scan = (kind) => store.get('SELECT * FROM scans WHERE edition_id = ? AND kind = ? ORDER BY id LIMIT 1', editionId, kind);
+  const scan = (kind) => store.get("SELECT * FROM scans WHERE edition_id = ? AND kind = ? ORDER BY source = 'psxdc', id LIMIT 1", editionId, kind);
   const front = scan('front');
   const frontPath = front ? path.join(config.scansDir, String(editionId), front.file) : null;
   let icon0;
@@ -192,7 +192,7 @@ async function buildPbp(editionId, ctx = { progress() {} }) {
   if (!discs.length) throw new Error('This edition has no ripped discs yet');
   const loader = loaderFiles();
   if (!loader.dataPsp || !loader.pgd) throw new Error('Add the PSP loader files (DATA.PSP and PGD.BIN) in Settings first');
-  const front = store.get("SELECT id FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY id LIMIT 1", editionId);
+  const front = store.get("SELECT id FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY source = 'psxdc', id LIMIT 1", editionId);
   const key = `ed${editionId}-${discs.map((d) => d.dump_id).join('-')}-f${front?.id || 0}`;
   const out = cacheFile('pbp', key, '.pbp');
   if (fs.existsSync(out)) return out;

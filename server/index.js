@@ -13,6 +13,7 @@ const discs = require('./lib/discs');
 const scans = require('./lib/scans');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
+const psxdc = require('./lib/psxdc');
 
 for (const d of [config.mastersDir, config.scansDir, config.cacheDir, config.systemDir, config.tmpDir, config.inboxDir]) fs.mkdirSync(d, { recursive: true });
 // leftovers from an interrupted run
@@ -33,6 +34,7 @@ jobs.register('import', async ({ src, inboxName, editionId, cleanup }, ctx) => {
   try {
     const rep = await importer.importSource(src, ctx, { editionId });
     if (inboxName && rep.skipped.length === 0) importer.archiveInboxItem(inboxName);
+    if (rep.editionId && psxdc.info().auto) queueLookup(rep.editionId);
     return rep;
   } finally {
     if (cleanup) for (const c of [].concat(cleanup)) fs.rmSync(c, { recursive: true, force: true });
@@ -54,6 +56,28 @@ jobs.register('verify', async (_, ctx) => {
   }
   store.setting('last_verify', JSON.stringify({ at: new Date().toISOString(), checked: all.length, bad }));
   return { checked: all.length, bad };
+});
+function queueLookup(editionId, force = false) {
+  const e = store.get('SELECT e.id, e.label, e.region, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', editionId);
+  if (!e) return null;
+  return jobs.enqueue('psxdc', `PlayStation DataCenter: ${e.title} (${[e.region, e.label].filter(Boolean).join(' · ')})`, { editionId, force });
+}
+jobs.register('psxdc', ({ editionId, force }, ctx) => psxdc.lookupEdition(editionId, ctx, { force }));
+jobs.register('psxdc-index', (_, ctx) => psxdc.refreshIndex(ctx).then((n) => ({ entries: n })));
+jobs.register('psxdc-all', async ({ force }, ctx) => {
+  const eds = store.all(`SELECT DISTINCT e.id FROM editions e LEFT JOIN edition_discs x ON x.edition_id = e.id LEFT JOIN dumps d ON d.id = x.dump_id
+    WHERE e.serial IS NOT NULL OR d.serial IS NOT NULL ORDER BY e.id`);
+  const out = { found: 0, missing: 0, images: 0 };
+  for (const [i, e] of eds.entries()) {
+    try {
+      const r = await psxdc.lookupEdition(e.id, { progress: (p, m) => ctx.progress((i + p) / eds.length, m) }, { force });
+      if (r.found) { out.found++; out.images += r.images; } else out.missing++;
+    } catch (err) {
+      out.missing++;
+      console.warn('[psxdc]', err.message);
+    }
+  }
+  return out;
 });
 jobs.register('redump-fetch', (_, ctx) => settings.fetchRedump(ctx));
 jobs.register('redump-file', ({ file }, ctx) => settings.loadRedump(file, ctx).finally(() => fs.rmSync(file, { force: true })));
@@ -103,7 +127,7 @@ app.get('/api/stats', (req, res) => {
 // ---------- library ----------
 function coverFor(editionIds) {
   if (!editionIds.length) return null;
-  const s = store.get(`SELECT edition_id, file FROM scans WHERE kind = 'front' AND edition_id IN (${editionIds.map(() => '?').join(',')}) ORDER BY edition_id, id LIMIT 1`, ...editionIds);
+  const s = store.get(`SELECT edition_id, file FROM scans WHERE kind = 'front' AND edition_id IN (${editionIds.map(() => '?').join(',')}) ORDER BY source = 'psxdc', edition_id, id LIMIT 1`, ...editionIds);
   return s ? `/media/scans/${s.edition_id}/${s.file.replace(/(\.\w+)$/, '_t$1')}` : null;
 }
 
@@ -139,6 +163,18 @@ app.get('/api/games', (req, res) => {
   );
 });
 
+function psxdcFor(e, discRows) {
+  const serial = e.psxdc_serial || e.serial || discRows[0]?.serial;
+  if (!serial) return null;
+  const row = store.get('SELECT * FROM psxdc_pages WHERE serial = ?', serial);
+  if (!row) return { serial, status: 'pending' };
+  if (!row.data) return { serial, status: 'missing', error: row.error, fetched: row.fetched_at };
+  const d = JSON.parse(row.data);
+  delete d.covers;
+  delete d.screens;
+  return { serial, status: 'found', fetched: row.fetched_at, ...d };
+}
+
 function editionDetail(e) {
   const discRows = store.all('SELECT ed.disc_no, d.* FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no', e.id);
   const scanRows = store.all('SELECT * FROM scans WHERE edition_id = ? ORDER BY page, id', e.id);
@@ -168,8 +204,10 @@ function editionDetail(e) {
       width: s.width,
       height: s.height,
       dpi: s.dpi,
+      source: s.source || 'own',
     })),
     booklet: fs.existsSync(path.join(config.scansDir, String(e.id), 'booklet.pdf')) ? `/media/scans/${e.id}/booklet.pdf` : null,
+    psxdc: psxdcFor(e, discRows),
     downloads: { chdReady, pbpReady, loader: Object.values(settings.loaderStatus()).every((l) => l.present) },
   };
 }
@@ -181,7 +219,7 @@ app.get('/api/games/:id', (req, res) => {
   res.json({ ...g, editions: eds });
 });
 
-const GAME_FIELDS = ['title', 'franchise', 'year', 'publisher', 'developer', 'notes'];
+const GAME_FIELDS = ['title', 'franchise', 'year', 'publisher', 'developer', 'genre', 'notes'];
 const EDITION_FIELDS = ['label', 'region', 'languages', 'serial', 'barcode', 'owned', 'cond_disc', 'cond_case', 'cond_booklet', 'notes', 'game_id'];
 function patch(table, fields, rowId, body) {
   const keys = Object.keys(body || {}).filter((k) => fields.includes(k));
@@ -198,6 +236,7 @@ app.post('/api/games', (req, res) => {
 });
 app.patch('/api/games/:id', (req, res) => {
   patch('games', GAME_FIELDS, id(req), req.body);
+  if (req.body?.title) store.run('UPDATE games SET title_locked = 1 WHERE id = ?', id(req));
   res.json({ ok: true });
 });
 app.delete('/api/games/:id', (req, res) => {
@@ -218,11 +257,16 @@ app.post('/api/games/:id/merge', (req, res) => {
 });
 
 app.post('/api/games/:id/editions', (req, res) => {
-  const { lastInsertRowid } = store.run('INSERT INTO editions(game_id, label, region) VALUES(?, ?, ?)', id(req), req.body?.label || 'Platinum', req.body?.region || 'PAL');
-  res.json({ id: Number(lastInsertRowid) });
+  const b = req.body || {};
+  const { lastInsertRowid } = store.run('INSERT INTO editions(game_id, label, region, serial, languages, owned) VALUES(?, ?, ?, ?, ?, ?)', id(req), b.label || 'Platinum', b.region || 'PAL', b.serial || null, b.languages || null, b.owned === 0 || b.owned === false ? 0 : 1);
+  const newId = Number(lastInsertRowid);
+  if (b.serial && psxdc.info().auto) queueLookup(newId);
+  res.json({ id: newId });
 });
 app.patch('/api/editions/:id', (req, res) => {
+  const before = store.get('SELECT serial FROM editions WHERE id = ?', id(req));
   patch('editions', EDITION_FIELDS, id(req), req.body);
+  if (req.body?.serial && req.body.serial !== before?.serial && psxdc.info().auto) queueLookup(id(req));
   res.json({ ok: true });
 });
 app.delete('/api/editions/:id', (req, res) => {
@@ -413,6 +457,7 @@ app.get('/api/settings', (req, res) => {
     redumpRows: store.get('SELECT COUNT(*) n FROM redump').n,
     loader: settings.loaderStatus(),
     apiToken: auth.apiToken(),
+    psxdc: psxdc.info(),
   });
 });
 app.post('/api/settings/redump/fetch', (req, res) => res.json({ jobId: jobs.enqueue('redump-fetch', 'Update the Redump list') }));
@@ -435,6 +480,18 @@ app.post('/api/settings/loader', upload.array('files', 5), (req, res) => {
     res.status(400).json({ error: e.message });
   }
 });
+app.post('/api/editions/:id/psxdc', (req, res) => {
+  const jobId = queueLookup(id(req), true);
+  if (!jobId) return res.status(404).json({ error: 'Edition not found' });
+  res.json({ jobId });
+});
+app.post('/api/psxdc/lookup-all', (req, res) => res.json({ jobId: jobs.enqueue('psxdc-all', 'Look up all games on PlayStation DataCenter', { force: !!req.body?.force }) }));
+app.post('/api/psxdc/index', (req, res) => res.json({ jobId: jobs.enqueue('psxdc-index', 'Update the PlayStation DataCenter lists') }));
+app.post('/api/psxdc/settings', (req, res) => {
+  if (typeof req.body?.auto === 'boolean') store.setting('psxdc_auto', req.body.auto ? '1' : '0');
+  res.json(psxdc.info());
+});
+app.get('/api/psxdc/search', (req, res) => res.json(psxdc.search(req.query.q)));
 app.post('/api/settings/verify', (req, res) => res.json({ jobId: jobs.enqueue('verify', 'Check all discs') }));
 
 // Compact list for the phone app.

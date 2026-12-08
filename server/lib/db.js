@@ -108,6 +108,18 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 
+// Columns added after the first release.
+for (const [table, col, def] of [
+  ['scans', 'source', "TEXT DEFAULT 'own'"],
+  ['scans', 'remote_url', 'TEXT'],
+  ['games', 'title_locked', 'INTEGER DEFAULT 0'],
+  ['games', 'genre', 'TEXT'],
+  ['editions', 'psxdc_serial', 'TEXT'],
+]) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+
 const q = {
   all: (sql, ...p) => db.prepare(sql).all(...p),
   get: (sql, ...p) => db.prepare(sql).get(...p),

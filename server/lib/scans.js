@@ -12,7 +12,7 @@ const run = promisify(execFile);
 sharp.cache(false);
 
 const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.tif', '.tiff', '.webp', '.bmp', '.heic'];
-const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'booklet_page', 'other'];
+const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'booklet_page', 'screenshot', 'other'];
 
 function isImage(f) {
   return IMAGE_EXT.includes(path.extname(f).toLowerCase());
@@ -81,7 +81,7 @@ async function discCutout(input) {
 }
 
 /** Store one image scan for an edition. Returns the scan row id. */
-async function addImage(editionId, srcPath, kind, page = null) {
+async function addImage(editionId, srcPath, kind, page = null, { source = 'own', remoteUrl = null, noCrop = false } = {}) {
   const dir = edDir(editionId);
   const origName = uniqueName(path.join(dir, 'orig'), path.basename(srcPath));
   fs.copyFileSync(srcPath, path.join(dir, 'orig', origName));
@@ -93,20 +93,27 @@ async function addImage(editionId, srcPath, kind, page = null) {
     display = await discCutout(srcPath);
     ext = '.png';
   } else {
-    const { buffer } = await autoCrop(await sharp(srcPath).rotate().toBuffer());
+    const rotated = await sharp(srcPath).rotate().toBuffer();
+    const { buffer } = noCrop || kind === 'screenshot' ? { buffer: rotated } : await autoCrop(rotated);
     display = await sharp(buffer).resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
     ext = '.jpg';
   }
   const dmeta = await sharp(display).metadata();
   const { lastInsertRowid } = store.run(
-    'INSERT INTO scans(edition_id, kind, page, file, original, width, height, dpi) VALUES(?,?,?,?,?,?,?,?)',
-    editionId, kind, page, 'pending', origName, dmeta.width, dmeta.height, dpi
+    'INSERT INTO scans(edition_id, kind, page, file, original, width, height, dpi, source, remote_url) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    editionId, kind, page, 'pending', origName, dmeta.width, dmeta.height, dpi, source, remoteUrl
   );
   const id = Number(lastInsertRowid);
   const file = `${id}${ext}`;
   fs.writeFileSync(path.join(dir, file), display);
   await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${id}_t${ext}`));
   store.run('UPDATE scans SET file = ? WHERE id = ?', file, id);
+  // Your own scan replaces the PlayStation DataCenter one of the same kind.
+  if (source === 'own' && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
+    for (const s of store.all("SELECT id, page FROM scans WHERE edition_id = ? AND kind = ? AND source = 'psxdc'", editionId, kind)) {
+      if (kind !== 'disc' || !page || !s.page || s.page === page) deleteScan(s.id);
+    }
+  }
   return id;
 }
 
