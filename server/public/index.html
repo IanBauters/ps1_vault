@@ -492,10 +492,49 @@ function uploadForm(url, form, onProgress) {
     x.send(form);
   });
 }
+/* Uploads keep running while you browse: they live here, not in the page that started them. */
+const uploadKey = (files) => files.map(p => `${p.path}:${p.file.size}`).sort().join('|');
+function startUpload({ url, files, label, fields = {}, onDone }) {
+  const key = uploadKey(files);
+  if (S.uploads.some(u => u.key === key && !u.finished)) { toast(`${label} is already uploading`); return null; }
+  const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => v && fd.append(k, v));
+  files.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
+  const u = { id: ++S.uploadSeq, key, label, total: files.reduce((n, p) => n + p.file.size, 0), loaded: 0, finished: false, error: '' };
+  S.uploads.push(u);
+  renderUploads();
+  uploadForm(url, fd, (p) => { u.loaded = u.total * p; renderUploads(); })
+    .then((r) => { u.finished = true; u.loaded = u.total; toast(`${label} uploaded, processing`); onDone?.(r); })
+    .catch((err) => { u.finished = true; u.error = err.message; toast(err.message); })
+    .finally(() => { renderUploads(); setTimeout(() => { S.uploads = S.uploads.filter(x => x !== u || x.error); renderUploads(); }, u.error ? 60000 : 4000); });
+  toast('Uploading. You can keep browsing; closing this tab stops the upload.');
+  return u;
+}
+function uploadsHTML() {
+  return S.uploads.map(u => {
+    const pct = u.total ? Math.round(u.loaded / u.total * 100) : 0;
+    return `<div class="jobrow"><div style="display:flex;gap:10px;align-items:center"><div style="flex:1;min-width:0"><b>${esc(u.label)}</b>
+      <span class="num">${u.error ? esc(u.error) : u.finished ? 'Uploaded, now importing' : `${fmtSize(u.loaded)} of ${fmtSize(u.total)}`}</span></div>
+      ${u.error ? '<span class="pill bad">Failed</span>' : u.finished ? '<span class="pill good">Sent</span>' : `<span class="pill num">${pct}%</span>`}</div>
+      ${u.finished ? '' : `<div class="progress"><i style="width:${pct}%"></i></div>`}</div>`;
+  }).join('');
+}
+function renderUploads() {
+  const active = S.uploads.filter(u => !u.finished);
+  const b = $('#badge-import');
+  if (b) {
+    const pct = active.length ? Math.round(active.reduce((n, u) => n + u.loaded, 0) / active.reduce((n, u) => n + u.total, 0) * 100) : 0;
+    const busy = S.jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
+    b.textContent = active.length ? `${pct}%` : busy ? `${busy} busy` : '';
+  }
+  document.querySelectorAll('[data-uploads]').forEach(el => { el.hidden = !S.uploads.length; const box = el.querySelector('.ulist'); if (box) box.innerHTML = uploadsHTML(); });
+}
+window.addEventListener('beforeunload', (e) => { if (S.uploads.some(u => !u.finished)) { e.preventDefault(); e.returnValue = ''; } });
+
 const store = { get: (k, d) => { try { return localStorage.getItem('vault.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('vault.' + k, v); } catch {} } };
 
 /* ============ state & shell ============ */
-const S = { route: { v: 'overview' }, filter: { franchise: '', region: '' }, search: '', auth: false, game: null, edition: {}, jobs: [], watch: new Map() };
+const S = { uploads: [], uploadSeq: 0, route: { v: 'overview' }, filter: { franchise: '', region: '' }, search: '', auth: false, game: null, edition: {}, jobs: [], watch: new Map() };
 const NAV = [
   { v: 'overview', label: 'Overview', icon: 'grid' },
   { v: 'library', label: 'Library', icon: 'library' },
@@ -534,8 +573,7 @@ async function refreshChrome() {
   try {
     const s = await api('GET', 'api/stats'); S.stats = s;
     $('#badge-library').textContent = s.games || '';
-    const active = S.jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
-    $('#badge-import').textContent = active ? `${active} busy` : '';
+    renderUploads();
     const used = s.disk ? s.disk.total - s.disk.free : 0;
     const pct = s.disk ? Math.round(used / s.disk.total * 100) : 0;
     $('#storeCard').innerHTML = `
@@ -551,7 +589,7 @@ async function pollJobs() {
   try { S.jobs = await api('GET', 'api/jobs'); } catch { S._jp = setTimeout(pollJobs, 5000); return; }
   for (const [id, fn] of S.watch) { const j = S.jobs.find(x => x.id === id); if (j) fn(j); if (j && (j.status === 'done' || j.status === 'failed')) S.watch.delete(id); }
   const active = S.jobs.some(j => j.status === 'queued' || j.status === 'running');
-  const b = $('#badge-import'); if (b) b.textContent = active ? `${S.jobs.filter(j => j.status === 'queued' || j.status === 'running').length} busy` : '';
+  renderUploads();
   if ($('#jobsBox')) $('#jobsBox').innerHTML = jobsHTML(S.route.v === 'import' ? S.jobs.filter(j => j.kind === 'import') : S.jobs.filter(j => j.status !== 'done' || j.kind === 'import').slice(0, 6));
   S._jp = setTimeout(pollJobs, active ? 1000 : 6000);
 }
@@ -634,6 +672,7 @@ const Views = {
         </section>
       </div>
       <aside class="ov-rail">
+        <div class="panel upd-panel avail" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
         ${active.length ? `<div class="panel upd-panel avail"><div class="panel-h"><h3>Working on</h3></div><div id="jobsBox">${jobsHTML(active)}</div></div>` : ''}
         <div class="panel">
           <div class="panel-h"><h3>Latest rips</h3><button class="link" data-act="go" data-v="library">Show all</button></div>
@@ -713,25 +752,22 @@ const Views = {
           <div class="panel-h"><h3>Upload</h3></div>
           <div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop zips, folders or files here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
             <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
-          <div class="progress" id="upProg" hidden><i style="width:0"></i></div><p class="hint num" id="upTxt" hidden></p>
           <div class="tip">${ic('info')}<span>One folder or zip becomes one edition. Inside: <b>.cue/.bin</b> or <b>.chd</b> rips with their <b>.sbi</b>, and scans named <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b> (a PDF or numbered pages). Multi-disc games: <b>(Disc 1)</b>, <b>(Disc 2)</b> in the cue names.</span></div>
         </div>
       </section>
       <aside>
+        <div class="panel" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
         <div class="panel"><div class="panel-h"><h3>Recent imports</h3></div><div id="jobsBox">${jobsHTML(S.jobs.filter(j => j.kind === 'import'))}</div></div>
       </aside>
     </div>`;
   },
   after_import() { bindDrop(async (files) => {
-    const fd = new FormData(); files.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
     const folder = files.length && files[0].path.includes('/') ? files[0].path.split('/')[0] : '';
-    if (folder) fd.append('name', folder);
-    const total = files.reduce((s, p) => s + p.file.size, 0);
-    $('#upProg').hidden = false; $('#upTxt').hidden = false;
-    const r = await uploadForm('api/upload', fd, (p) => { $('#upProg i').style.width = (p * 100).toFixed(1) + '%'; $('#upTxt').textContent = p >= 1 ? 'Starting the import…' : `${fmtSize(total * p)} of ${fmtSize(total)}`; });
-    toast(`${r.jobs.length} import${r.jobs.length === 1 ? '' : 's'} started`);
-    r.jobs.forEach(id => watchJob(id, (j) => { if (j.status === 'done' || j.status === 'failed') { refreshChrome(); if (S.route.v === 'import') render(); } }));
-    $('#upProg').hidden = true; $('#upTxt').hidden = true;
+    const label = folder || (files.length === 1 ? files[0].path : `${files.length} files`);
+    startUpload({ url: 'api/upload', files, label, fields: { name: folder }, onDone: (r) => {
+      r.jobs.forEach(id => watchJob(id, (j) => { if (j.status === 'done' || j.status === 'failed') { refreshChrome(); if (S.route.v === 'import') render(); } }));
+      if (S.route.v === 'import') render();
+    } });
   }); },
 
   async settings() {
@@ -820,6 +856,7 @@ function sidePanels(g) {
   const pages = e.scans.filter(s => s.kind === 'booklet_page');
   const tabs = g.editions.length > 1 ? `<div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${g.editions.map(x => `<button class="${x.id === e.id ? 'on' : ''}" data-act="side-ed" data-id="${x.id}">${esc(edName(x))}</button>`).join('')}</div>` : '';
   return `
+    <div class="panel upd-panel avail" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
     ${pages.length ? `<div class="panel"><div class="panel-h"><h3>Booklet</h3><span class="pill grey num">${pages.length} pages</span></div>
       <div class="thumbs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px">${pages.slice(0, 3).map((pg, n) => `<button class="thumb" data-act="booklet" data-id="${e.id}" data-page="${n}"><img src="${esc(pg.thumb)}" alt="" loading="lazy"></button>`).join('')}</div>
       <button class="btn soft sm" data-act="booklet" data-id="${e.id}">${ic('book')} Read</button>${e.booklet ? `<a class="btn ghost sm" href="${esc(e.booklet)}" download>${ic('doc')} PDF/A</a>` : ''}</div>` : ''}
@@ -988,17 +1025,16 @@ function uploadModal(editionId) {
     body: `<div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop files or a whole folder here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
         <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
       <div class="picked" id="picked"></div>
-      <div class="progress" id="upProg" hidden><i style="width:0"></i></div><p class="hint num" id="upTxt" hidden></p>
       <div class="tip">${ic('info')}<span>Name scans <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b>. A booklet can be a PDF or numbered page scans. Rough scans with a plain background are cropped automatically.</span></div>`,
     submit: 'Upload',
     onSubmit: async () => {
       if (!picked.length) throw new Error('Choose at least one file');
-      const fd = new FormData(); picked.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
-      const total = picked.reduce((s, p) => s + p.file.size, 0);
-      $('#upProg').hidden = false; $('#upTxt').hidden = false;
-      const r = await uploadForm(`api/editions/${editionId}/upload`, fd, (p) => { $('#upProg i').style.width = (p * 100).toFixed(1) + '%'; $('#upTxt').textContent = p >= 1 ? 'Processing…' : `${fmtSize(total * p)} of ${fmtSize(total)}`; });
-      closeModal(); toast(`${picked.length} file${picked.length === 1 ? '' : 's'} uploaded, processing`);
-      watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Added to the vault'); refreshChrome(); if (S.route.v === 'game') render(); } else if (j.status === 'failed') toast(j.message); });
+      const label = `${S.game.title} · ${edName(e)}`;
+      const gameId = S.game.id;
+      if (!startUpload({ url: `api/editions/${editionId}/upload`, files: picked, label, onDone: (r) => {
+        watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Added to the vault'); refreshChrome(); if (S.route.v === 'game' && Number(S.route.id) === gameId) render(); } else if (j.status === 'failed') toast(j.message); });
+      } })) return;
+      closeModal();
     },
   });
   bindDrop(async (list) => {
