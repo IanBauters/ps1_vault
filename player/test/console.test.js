@@ -1,0 +1,266 @@
+'use strict';
+// The whole console against a real vault: fake NFC reader, fake RetroArch, real saves and play time.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const SERVER = path.join(__dirname, '..', '..', 'server');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps1console-'));
+const vaultEnv = { ...process.env, DATA_DIR: path.join(tmp, 'vault'), INBOX_DIR: path.join(tmp, 'inbox'), PORT: '18094', VAULT_PASSWORD: 'pw', PLAYER_DIR: path.join(__dirname, '..') };
+const base = 'http://127.0.0.1:18094';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 8000, what = 'condition') => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await wait(50);
+  }
+};
+
+let server;
+let key;
+let editionId;
+const api = async (method, url, body) => {
+  const r = await fetch(base + url, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  return r.headers.get('content-type')?.includes('json') ? r.json() : Buffer.from(await r.arrayBuffer());
+};
+
+test.before(async () => {
+  // a vault with one ripped game in it
+  fs.mkdirSync(path.join(vaultEnv.DATA_DIR, 'tmp'), { recursive: true });
+  const prep = `
+    process.env.DATA_DIR=${JSON.stringify(vaultEnv.DATA_DIR)}; process.env.INBOX_DIR=${JSON.stringify(vaultEnv.INBOX_DIR)};
+    const mk=require(${JSON.stringify(path.join(SERVER, 'test', 'make-fixture'))});
+    mk(${JSON.stringify(path.join(tmp, 'rip'))},{name:'Tarzan (Europe)'});
+    require(${JSON.stringify(path.join(SERVER, 'lib', 'db'))}).setting('psxdc_auto','0');
+    require(${JSON.stringify(path.join(SERVER, 'lib', 'importer'))}).importSource(${JSON.stringify(path.join(tmp, 'rip'))}).then(r=>{console.log(JSON.stringify({ed:r.editionId,key:require(${JSON.stringify(path.join(SERVER, 'lib', 'auth'))}).apiToken()}));});`;
+  const out = await new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['-e', prep], { cwd: SERVER });
+    let s = '';
+    p.stdout.on('data', (b) => (s += b));
+    p.stderr.on('data', (b) => process.stderr.write(b));
+    p.on('exit', (c) => (c === 0 ? resolve(s) : reject(new Error('prep failed'))));
+  });
+  ({ ed: editionId, key } = JSON.parse(out.trim().split('\n').pop()));
+  server = spawn(process.execPath, ['index.js'], { cwd: SERVER, env: vaultEnv, stdio: 'ignore' });
+  await until(async () => (await fetch(base + '/api/health').catch(() => null))?.ok, 10000, 'the vault');
+});
+test.after(() => server?.kill());
+
+test('reads frames from a byte stream', () => {
+  const { takeFrame, frame } = require('../lib/pn532');
+  const f = frame(0x4a, [0x01, 0x00]);
+  assert.deepEqual([...f], [0x00, 0x00, 0xff, 0x04, 0xfc, 0xd4, 0x4a, 0x01, 0x00, 0xe1, 0x00]);
+  const ack = takeFrame(Buffer.from([0x01, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0x00]));
+  assert.equal(ack.type, 'ack');
+  assert.equal(takeFrame(Buffer.from([0x00, 0x00, 0xff, 0x03])), null);
+});
+
+test('I2C transport talks through i2ctransfer', async () => {
+  const { I2cTransport, PN532 } = require('../lib/pn532');
+  const { FakePN532 } = require('./fake-pn532');
+  const fake = new FakePN532();
+  let outBox = [];
+  fake.on('data', (b) => outBox.push(...b));
+  const exec = async (cmd, args) => {
+    assert.equal(cmd, 'i2ctransfer');
+    if (args[2].startsWith('w')) {
+      outBox = [];
+      await fake.write(Buffer.from(args.slice(3).map((x) => parseInt(x, 16))));
+      await wait(15);
+      return { stdout: '' };
+    }
+    const n = Number(args[2].slice(1).split('@')[0]);
+    const data = outBox.splice(0, outBox.length >= 6 && n === 7 ? 6 : outBox.length);
+    const bytes = [0x01, ...data].slice(0, n);
+    while (bytes.length < n) bytes.push(0);
+    return { stdout: bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(' ') };
+  };
+  const r = new PN532(new I2cTransport(1, 0x24, exec));
+  const fw = await r.begin();
+  assert.equal(fw.version, '1.6');
+  fake.uid = '04aabbccddeeff';
+  await r.field(true);
+  assert.equal(await r.readUid(), '04AABBCCDDEEFF');
+});
+
+test('the whole console: tokens, discs, saves, time limits', async () => {
+  const { UartTransport, PN532, TagWatcher } = require('../lib/pn532');
+  const { FakePN532 } = require('./fake-pn532');
+  const { Vault } = require('../lib/vault');
+  const { Screen } = require('../lib/screen');
+  const { Emulator } = require('../lib/emulator');
+  const { Player } = require('../lib/player');
+
+  const fake = new FakePN532();
+  const reader = new PN532(new UartTransport(fake));
+  await reader.begin();
+  const watcher = new TagWatcher(reader, { interval: 30, missesToRemove: 2 });
+
+  const data = path.join(tmp, 'console');
+  const paths = { games: path.join(data, 'games'), saves: path.join(data, 'saves'), system: path.join(data, 'system'), retroarch: path.join(data, 'retroarch') };
+  const raLog = path.join(tmp, 'ra.log');
+  process.env.FAKE_RA_LOG = raLog;
+  const screenFile = path.join(tmp, 'screen.png');
+  const screen = new Screen(screenFile);
+  const shown = [];
+  const orig = screen.show.bind(screen);
+  screen.show = (sc) => (shown.push(sc.kind), orig(sc));
+  const vault = new Vault({ url: base, key, device: 'Test TV' });
+  const emu = new Emulator({ retroarch: path.join(__dirname, 'fake-retroarch.js'), core: '/nonexistent/core.so', configDir: paths.retroarch, systemDir: paths.system, wrappers: [[]] });
+  const quiet = { log() {}, warn() {}, error: console.error };
+  const player = new Player({ vault, emulator: emu, screen, paths, version: '0.1.0', log: quiet });
+  watcher.on('tag', (u) => player.onTag(u));
+  watcher.on('removed', (u) => player.onRemoved(u));
+  watcher.start();
+  const settle = () => player.queue;
+
+  // vault side: two players, a BIOS
+  const dad = await api('POST', '/api/console/players', { name: 'Dad' });
+  const kid = await api('POST', '/api/console/players', { name: 'Kid', daily_minutes: 1 });
+  const fd = new FormData();
+  fd.append('files', new Blob([Buffer.alloc(512 * 1024, 3)]), 'scph5502.bin');
+  await fetch(base + '/api/console/bios', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd });
+  await player.heartbeat();
+  assert.deepEqual(fs.readdirSync(paths.system).filter((f) => f.endsWith('.bin')), ['scph5502.bin']);
+  assert.equal(player.who, null);
+
+  // a disc nobody knows yet
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'unknown', 5000, 'unknown disc');
+  fake.uid = null;
+  await until(() => player.state === 'idle', 5000, 'idle after lifting');
+  await api('POST', '/api/console/tags', { uid: '04010203040506', edition_id: editionId });
+  await api('POST', '/api/console/tags', { uid: 'DADDAD01', player_id: dad.id });
+  await api('POST', '/api/console/tags', { uid: 'C0FFEE01', player_id: kid.id });
+
+  // a disc before anyone tapped a token
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'who', 5000, 'who is playing');
+  fake.uid = null;
+  await until(() => player.state === 'idle', 5000, 'idle');
+
+  // Dad taps his token, then puts the disc on: the vault makes the CHD, the console copies it and starts
+  fake.uid = 'dadDAD01'.toLowerCase();
+  await until(() => player.who === dad.id, 5000, 'dad picked');
+  fake.uid = null;
+  await wait(150);
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'playing', 30000, 'the game to start');
+  const run1 = JSON.parse(fs.readFileSync(raLog, 'utf8').trim().split('\n').pop());
+  assert.match(run1.m3u, /^d\d+\.chd\n$/);
+  assert.equal(run1.loadedCard, null);
+  assert.ok(run1.bios.includes('scph5502.bin'));
+  const hb = await api('GET', '/api/console/overview');
+  assert.equal(hb.devices[0].status.state, 'playing');
+  assert.equal(hb.devices[0].status.player.name, 'Dad');
+
+  // lift the disc: the game quits, the saves go to the vault
+  fake.uid = null;
+  await until(() => player.state === 'idle', 15000, 'saved and idle');
+  await settle();
+  const info = await api('GET', `/api/console/saves/${dad.id}/${editionId}`);
+  assert.equal(info.card.size, 131072);
+  assert.ok(info.state);
+  assert.equal((await api('GET', `/api/console/saves/${dad.id}/${editionId}/card`))[0], 1);
+
+  // put it back: Dad's save comes back, and the next save builds on it
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'playing', 10000, 'second start');
+  assert.equal(JSON.parse(fs.readFileSync(raLog, 'utf8').trim().split('\n').pop()).loadedCard, 1);
+  fake.uid = null;
+  await until(() => player.state === 'idle', 15000, 'idle again');
+  await settle();
+  assert.equal((await api('GET', `/api/console/saves/${dad.id}/${editionId}/card`))[0], 2);
+
+  // the kid has 1 minute a day and has used 52 seconds of it
+  const s = await api('POST', '/api/console/sessions', { player_id: kid.id, edition_id: editionId });
+  await api('POST', `/api/console/sessions/${s.session}`, { seconds: 52, end: true });
+  fake.uid = 'c0ffee01';
+  await until(() => player.who === kid.id, 5000, 'kid picked');
+  fake.uid = null;
+  await wait(150);
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'playing', 10000, 'kid playing');
+  // a fresh start for the kid: Dad's save is not hers
+  assert.equal(JSON.parse(fs.readFileSync(raLog, 'utf8').trim().split('\n').pop()).loadedCard, null);
+  await until(() => player.state === 'timesup', 20000, 'time to run out');
+  await settle();
+  assert.equal((await api('GET', `/api/console/saves/${kid.id}/${editionId}/card`))[0], 1);
+  const k = (await api('GET', '/api/console/overview')).players.find((p) => p.id === kid.id);
+  assert.equal(k.remaining, 0);
+
+  // lifting the disc and putting it back doesn't help
+  fake.uid = null;
+  await until(() => player.state === 'idle', 5000, 'idle after time up');
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'timesup', 5000, 'still no time');
+  // a bonus from the phone, and she can play again
+  await api('POST', `/api/console/players/${kid.id}/bonus`, { minutes: 10 });
+  fake.uid = null;
+  await until(() => player.state === 'idle', 5000, 'idle');
+  fake.uid = '04010203040506';
+  await until(() => player.state === 'playing', 10000, 'playing on bonus time');
+  assert.equal(JSON.parse(fs.readFileSync(raLog, 'utf8').trim().split('\n').pop()).loadedCard, 1);
+  fake.uid = null;
+  await until(() => player.state === 'idle', 15000, 'idle at the end');
+  await settle();
+
+  watcher.stop();
+  assert.ok(fs.statSync(screenFile).size > 10000);
+  for (const kind of ['unknown', 'who', 'hello', 'loading', 'timesup', 'idle']) assert.ok(shown.includes(kind), `showed ${kind}`);
+});
+
+test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () => {
+  const { Config } = require('../lib/config');
+  const dir = path.join(tmp, 'cfg');
+  const bootDir = path.join(tmp, 'boot');
+  fs.mkdirSync(bootDir, { recursive: true });
+  const bootFile = path.join(bootDir, 'ps1console.txt');
+  const c = new Config(dir);
+  // no file yet: a template is written for you to fill in
+  assert.equal((await c.applyBootFile([bootFile])).found, false);
+  assert.match(fs.readFileSync(bootFile, 'utf8'), /vault_key=/);
+  fs.writeFileSync(bootFile, fs.readFileSync(bootFile, 'utf8').replace('vault_url=', 'vault_url=192.168.1.20:8095').replace('vault_key=', 'vault_key=abc').replace('wifi_name=', 'wifi_name=Home').replace('wifi_password=', 'wifi_password=secret1234'));
+  let got;
+  const r = await c.applyBootFile([bootFile], { wifi: async (...a) => ((got = a), { ok: true }) });
+  assert.deepEqual(got, ['Home', 'secret1234', 'BE']);
+  assert.equal(c.get('vault_url'), 'http://192.168.1.20:8095');
+  assert.equal(c.get('console_name'), 'Living room');
+  assert.ok(c.ready);
+  assert.ok(r.applied.includes('vault_key'));
+  assert.doesNotMatch(fs.readFileSync(bootFile, 'utf8'), /secret1234/);
+  assert.equal(new Config(dir).get('vault_key'), 'abc');
+});
+
+test('screens render', async () => {
+  const { renderPng, wrap } = require('../lib/screen');
+  assert.deepEqual(wrap('Walt Disney World Quest: Magical Racing Tour', 30), ['Walt Disney World Quest:', 'Magical Racing Tour']);
+  for (const kind of ['idle', 'hello', 'loading', 'timesup', 'who', 'unknown', 'error', 'setup', 'stopped', 'notready']) {
+    const png = await renderPng({ kind, player: { name: 'Kid', colour: '#ec4899', remaining: 600 }, title: 'Tarzan', progress: 0.4, uid: '04AA', message: 'x' }, 640, 360);
+    assert.ok(png.length > 1000, kind);
+  }
+});
+
+test('the vault hands out the console software', async () => {
+  const r = await fetch(base + '/api/console/player.tgz', { headers: { authorization: `Bearer ${key}` } });
+  assert.equal(r.status, 200);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const out = path.join(tmp, 'bundle');
+  fs.mkdirSync(out);
+  fs.writeFileSync(path.join(tmp, 'b.tgz'), buf);
+  await new Promise((res) => spawn('tar', ['-xzf', path.join(tmp, 'b.tgz'), '-C', out]).on('exit', res));
+  assert.ok(fs.existsSync(path.join(out, 'index.js')));
+  assert.ok(fs.existsSync(path.join(out, 'lib', 'player.js')));
+  assert.ok(!fs.existsSync(path.join(out, 'node_modules')));
+  assert.ok(!fs.existsSync(path.join(out, 'test')));
+  const { newer } = require('../index');
+  assert.equal(newer('0.2.0', '0.1.9'), true);
+  assert.equal(newer('0.1.0', '0.1.0'), false);
+  assert.equal(newer('0.1.0', '0.2.0'), false);
+});

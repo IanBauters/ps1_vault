@@ -1,0 +1,144 @@
+// Settings: kept in the data folder, and filled in from ps1console.txt on the SD card's boot partition.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+
+const run = promisify(execFile);
+
+const DATA = process.env.PS1CONSOLE_DATA || '/var/lib/ps1console';
+const BOOT_FILES = ['/boot/firmware/ps1console.txt', '/boot/ps1console.txt'];
+
+const DEFAULTS = {
+  vault_url: '',
+  vault_key: '',
+  console_name: os.hostname() || 'Console',
+  reader: 'uart', // uart (the PN532's default) or i2c
+  serial: '/dev/serial0',
+  i2c_bus: 1,
+  retroarch: 'retroarch',
+  core: '/opt/ps1console/cores/pcsx_rearmed_libretro.so',
+  assets: '/opt/ps1console/retroarch',
+  cache_gb: 0, // 0: keep as many games as fit, leaving 2 GB free
+  setup_port: 80,
+};
+
+const TEMPLATE = `# PS1 Vault console settings.
+# Fill this in on your Mac or PC before the first start, then put the card in the Pi.
+# The Wi-Fi password is removed from this file once the console has used it.
+
+# Your vault, as you open it in the browser, for example http://192.168.1.20:8095
+vault_url=
+
+# Console key: in the vault, open Console and copy the key.
+vault_key=
+
+# What this console is called in the vault.
+console_name=Living room
+
+# Wi-Fi. Leave empty if the Pi is on a network cable.
+wifi_name=
+wifi_password=
+wifi_country=BE
+
+# How the NFC reader is connected: uart (the PN532's default) or i2c.
+reader=uart
+`;
+
+function parse(text) {
+  const out = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(/^\s*([a-z_]+)\s*=\s*(.*?)\s*$/i);
+    if (m && !line.trim().startsWith('#')) out[m[1].toLowerCase()] = m[2].replace(/^"(.*)"$/, '$1');
+  }
+  return out;
+}
+
+class Config {
+  constructor(dir = DATA) {
+    this.dir = dir;
+    this.file = path.join(dir, 'config.json');
+    fs.mkdirSync(dir, { recursive: true });
+    let saved = {};
+    try {
+      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch {
+      /* first start */
+    }
+    this.v = { ...DEFAULTS, ...saved };
+  }
+  get(k) {
+    return this.v[k];
+  }
+  set(obj) {
+    for (const [k, val] of Object.entries(obj)) if (k in DEFAULTS && val !== undefined) this.v[k] = val;
+    fs.writeFileSync(this.file, JSON.stringify(this.v, null, 2));
+    return this.v;
+  }
+  get ready() {
+    return !!(this.v.vault_url && this.v.vault_key);
+  }
+  paths() {
+    const d = this.dir;
+    return {
+      games: path.join(d, 'games'),
+      saves: path.join(d, 'saves'),
+      system: path.join(d, 'system'),
+      retroarch: path.join(d, 'retroarch'),
+    };
+  }
+
+  /** Read ps1console.txt from the boot partition, apply Wi-Fi, and remember the rest. */
+  async applyBootFile(files = BOOT_FILES, { wifi = applyWifi } = {}) {
+    const f = files.find((x) => fs.existsSync(x));
+    if (!f) {
+      const dir = files.map(path.dirname).find((d) => fs.existsSync(d));
+      if (dir) {
+        try {
+          fs.writeFileSync(path.join(dir, path.basename(files[0])), TEMPLATE);
+        } catch {
+          /* read-only boot partition */
+        }
+      }
+      return { found: false };
+    }
+    const text = fs.readFileSync(f, 'utf8');
+    const v = parse(text);
+    const changes = {};
+    for (const k of ['vault_url', 'vault_key', 'console_name', 'reader']) if (v[k]) changes[k] = v[k];
+    if (changes.vault_url && !/^https?:\/\//.test(changes.vault_url)) changes.vault_url = 'http://' + changes.vault_url;
+    if (changes.reader && !['uart', 'i2c'].includes(changes.reader)) delete changes.reader;
+    this.set(changes);
+    let wifiResult = null;
+    if (v.wifi_name) {
+      wifiResult = await wifi(v.wifi_name, v.wifi_password || '', v.wifi_country || 'BE').catch((e) => ({ ok: false, error: e.message }));
+      if (wifiResult.ok && v.wifi_password) {
+        try {
+          fs.writeFileSync(f, text.replace(/^(\s*wifi_password\s*=).*$/m, '$1'));
+        } catch {
+          /* leave it */
+        }
+      }
+    }
+    return { found: true, file: f, applied: Object.keys(changes), wifi: wifiResult };
+  }
+}
+
+async function applyWifi(ssid, password, country) {
+  try {
+    await run('raspi-config', ['nonint', 'do_wifi_country', country]);
+  } catch {
+    /* not on Raspberry Pi OS */
+  }
+  await run('nmcli', ['radio', 'wifi', 'on']).catch(() => {});
+  await run('nmcli', ['connection', 'delete', 'ps1console-wifi']).catch(() => {});
+  const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', 'wlan0', 'ssid', ssid, 'connection.autoconnect', 'yes'];
+  if (password) args.push('wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password);
+  await run('nmcli', args);
+  await run('nmcli', ['connection', 'up', 'ps1console-wifi']).catch(() => {});
+  return { ok: true };
+}
+
+module.exports = { Config, parse, DEFAULTS, TEMPLATE, DATA, applyWifi };

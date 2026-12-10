@@ -1,0 +1,399 @@
+// The disc console: a Raspberry Pi that starts a game when you put a mini disc with an NFC tag on it.
+// The vault keeps who plays (players), which tag is which game, play time and the saves.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const config = require('./config');
+const store = require('./db');
+
+store.db.exec(`
+CREATE TABLE IF NOT EXISTS players (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  colour TEXT DEFAULT '#3b82f6',
+  daily_minutes INTEGER,          -- NULL: no limit
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS tags (
+  uid TEXT PRIMARY KEY,
+  edition_id INTEGER REFERENCES editions(id) ON DELETE CASCADE,
+  player_id INTEGER REFERENCES players(id) ON DELETE CASCADE,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS tag_scans (
+  uid TEXT PRIMARY KEY,
+  device TEXT,
+  seen_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS play_sessions (
+  id INTEGER PRIMARY KEY,
+  player_id INTEGER REFERENCES players(id) ON DELETE CASCADE,
+  edition_id INTEGER REFERENCES editions(id) ON DELETE SET NULL,
+  device TEXT,
+  day TEXT NOT NULL,
+  started_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  ended_at TEXT,
+  seconds INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS play_sessions_day ON play_sessions(player_id, day);
+CREATE TABLE IF NOT EXISTS bonus_time (
+  player_id INTEGER REFERENCES players(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  PRIMARY KEY (player_id, day)
+);
+CREATE TABLE IF NOT EXISTS saves (
+  player_id INTEGER REFERENCES players(id) ON DELETE CASCADE,
+  edition_id INTEGER REFERENCES editions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,             -- card (memory card) or state (where you stopped)
+  size INTEGER,
+  sha1 TEXT,
+  updated_at TEXT DEFAULT (datetime('now')),
+  device TEXT,
+  PRIMARY KEY (player_id, edition_id, kind)
+);
+CREATE TABLE IF NOT EXISTS devices (
+  name TEXT PRIMARY KEY,
+  last_seen TEXT,
+  ip TEXT,
+  version TEXT,
+  status TEXT
+);
+`);
+
+const savesDir = path.join(config.dataDir, 'saves');
+const biosDir = path.join(config.systemDir, 'bios');
+const SAVE_KINDS = ['card', 'state'];
+
+// Known PS1 BIOS dumps (MD5), only used to label uploads.
+const KNOWN_BIOS = {
+  '924e392ed05558ffdb115408c263dccf': 'SCPH-1001 (America)',
+  '54847e693405ffeb0359c6287434cbef': 'SCPH-1002 (Europe)',
+  '490f666e1afb15b7362b406ed1cea246': 'SCPH-5501 (America)',
+  '32736f17079d0b2b7024407c39bd3050': 'SCPH-5502 (Europe)',
+  '1e68c231d0896b7eadcad1d7d8e76129': 'SCPH-7001 (America)',
+  'b9d9a0286c33dc6b7237bb13cd46fdee': 'SCPH-7502 (Europe)',
+  '8dd7d5296a650fac7319bce665a6a53c': 'SCPH-5500 (Japan)',
+  'dc2b9bf8da62ec93e868cfd29f0d067d': 'SCPH-101 (PS one, America)',
+};
+
+/** Local calendar day (the container's TZ), used for daily limits. */
+function today(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function normUid(uid) {
+  const u = String(uid || '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+  if (u.length < 8 || u.length > 20) throw Object.assign(new Error('That is not a tag ID'), { status: 400 });
+  return u;
+}
+
+// ---------- players ----------
+function playedToday(playerId, day = today()) {
+  return store.get('SELECT COALESCE(SUM(seconds), 0) s FROM play_sessions WHERE player_id = ? AND day = ?', playerId, day).s;
+}
+function bonusToday(playerId, day = today()) {
+  return (store.get('SELECT minutes FROM bonus_time WHERE player_id = ? AND day = ?', playerId, day) || {}).minutes || 0;
+}
+/** Seconds left today, or null when this player has no limit. */
+function remaining(player, day = today()) {
+  if (player.daily_minutes == null) return null;
+  return Math.max(0, (player.daily_minutes + bonusToday(player.id, day)) * 60 - playedToday(player.id, day));
+}
+
+function listPlayers() {
+  const day = today();
+  return store.all('SELECT * FROM players ORDER BY id').map((p) => ({
+    ...p,
+    tag: (store.get('SELECT uid FROM tags WHERE player_id = ?', p.id) || {}).uid || null,
+    played_today: playedToday(p.id, day),
+    bonus_today: bonusToday(p.id, day),
+    remaining: remaining(p, day),
+  }));
+}
+
+function getPlayer(id) {
+  return listPlayers().find((p) => p.id === Number(id)) || null;
+}
+
+function cleanPlayer(body) {
+  const out = {};
+  if (body.name !== undefined) {
+    out.name = String(body.name).trim().slice(0, 40);
+    if (!out.name) throw Object.assign(new Error('Give the player a name'), { status: 400 });
+  }
+  if (body.colour !== undefined) out.colour = /^#[0-9a-f]{6}$/i.test(body.colour) ? body.colour : '#3b82f6';
+  if (body.daily_minutes !== undefined) {
+    const m = body.daily_minutes === null || body.daily_minutes === '' ? null : Math.round(Number(body.daily_minutes));
+    if (m !== null && !(m >= 0 && m <= 24 * 60)) throw Object.assign(new Error('Daily time must be between 0 and 1440 minutes'), { status: 400 });
+    out.daily_minutes = m;
+  }
+  return out;
+}
+
+function createPlayer(body) {
+  const p = cleanPlayer({ colour: '#3b82f6', daily_minutes: null, ...body });
+  if (!p.name) throw Object.assign(new Error('Give the player a name'), { status: 400 });
+  const r = store.run('INSERT INTO players(name, colour, daily_minutes) VALUES(?,?,?)', p.name, p.colour, p.daily_minutes);
+  return getPlayer(Number(r.lastInsertRowid));
+}
+
+function updatePlayer(id, body) {
+  const p = cleanPlayer(body);
+  const keys = Object.keys(p);
+  if (keys.length) store.run(`UPDATE players SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => p[k]), id);
+  return getPlayer(id);
+}
+
+function deletePlayer(id) {
+  store.run('DELETE FROM players WHERE id = ?', id);
+  fs.rmSync(path.join(savesDir, `p${Number(id)}`), { recursive: true, force: true });
+  if (String(store.setting('console_default_player')) === String(id)) store.setting('console_default_player', '');
+}
+
+function addBonus(playerId, minutes) {
+  const m = Math.round(Number(minutes));
+  if (!m || Math.abs(m) > 600) throw Object.assign(new Error('Bonus must be between -600 and 600 minutes'), { status: 400 });
+  if (!store.get('SELECT id FROM players WHERE id = ?', playerId)) throw Object.assign(new Error('Unknown player'), { status: 404 });
+  const day = today();
+  const next = Math.max(0, bonusToday(playerId, day) + m);
+  store.run('INSERT INTO bonus_time(player_id, day, minutes) VALUES(?,?,?) ON CONFLICT(player_id, day) DO UPDATE SET minutes = excluded.minutes', playerId, day, next);
+  return getPlayer(playerId);
+}
+
+function settings() {
+  const def = store.setting('console_default_player');
+  return {
+    default_player: def ? Number(def) : null,
+    // after this many idle minutes without a disc the console goes back to the default player
+    reset_minutes: Number(store.setting('console_reset_minutes') || 10),
+  };
+}
+
+function saveSettings(body) {
+  if (body.default_player !== undefined) {
+    const v = body.default_player ? Number(body.default_player) : '';
+    if (v && !store.get('SELECT id FROM players WHERE id = ?', v)) throw Object.assign(new Error('Unknown player'), { status: 400 });
+    store.setting('console_default_player', String(v));
+  }
+  if (body.reset_minutes !== undefined) {
+    const m = Math.round(Number(body.reset_minutes));
+    if (!(m >= 1 && m <= 240)) throw Object.assign(new Error('Pick between 1 and 240 minutes'), { status: 400 });
+    store.setting('console_reset_minutes', String(m));
+  }
+  return settings();
+}
+
+// ---------- tags ----------
+function linkTag(uidRaw, { editionId, playerId }) {
+  const uid = normUid(uidRaw);
+  if (!!editionId === !!playerId) throw Object.assign(new Error('Link the tag to a game or a player'), { status: 400 });
+  if (editionId && !store.get('SELECT id FROM editions WHERE id = ?', editionId)) throw Object.assign(new Error('Unknown edition'), { status: 400 });
+  if (playerId) {
+    if (!store.get('SELECT id FROM players WHERE id = ?', playerId)) throw Object.assign(new Error('Unknown player'), { status: 400 });
+    store.run('DELETE FROM tags WHERE player_id = ?', playerId); // one token per player
+  }
+  store.run(
+    'INSERT INTO tags(uid, edition_id, player_id) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET edition_id = excluded.edition_id, player_id = excluded.player_id, created_at = datetime(\'now\')',
+    uid, editionId || null, playerId || null
+  );
+  store.run('DELETE FROM tag_scans WHERE uid = ?', uid);
+  return uid;
+}
+
+function unlinkTag(uidRaw) {
+  store.run('DELETE FROM tags WHERE uid = ?', normUid(uidRaw));
+}
+
+function listTags() {
+  const games = store.all(`SELECT t.uid, t.created_at, e.id edition_id, e.label, e.region, g.id game_id, g.title
+    FROM tags t JOIN editions e ON e.id = t.edition_id JOIN games g ON g.id = e.game_id ORDER BY g.title`).map((t) => ({ ...t, cover: coverUrl(t.edition_id), ready: discsFor(t.edition_id).every((d) => d.ready) }));
+  const unknown = store.all("SELECT * FROM tag_scans WHERE seen_at > datetime('now', '-1 day') ORDER BY seen_at DESC LIMIT 10");
+  return { games, unknown };
+}
+
+// ---------- discs for the console ----------
+function discsFor(editionId) {
+  return store.all(
+    'SELECT ed.disc_no, d.id dump_id, d.sbi_file, d.folder, d.total_size FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no',
+    editionId
+  ).map((d) => {
+    const chd = path.join(config.cacheDir, 'chd', `${d.dump_id}.chd`);
+    const ready = fs.existsSync(chd);
+    return { no: d.disc_no, dump_id: d.dump_id, ready, size: ready ? fs.statSync(chd).size : null, sbi: !!d.sbi_file };
+  });
+}
+
+function coverUrl(editionId) {
+  const s = store.get(
+    "SELECT * FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY CASE source WHEN 'own' THEN 0 ELSE 1 END, id LIMIT 1",
+    editionId
+  );
+  return s ? `/media/scans/${editionId}/${s.file}` : null;
+}
+
+/** What the console should do with a tag it just read. */
+function resolveTag(uidRaw, device) {
+  const uid = normUid(uidRaw);
+  const t = store.get('SELECT * FROM tags WHERE uid = ?', uid);
+  if (!t) {
+    store.run("INSERT INTO tag_scans(uid, device, seen_at) VALUES(?,?,datetime('now')) ON CONFLICT(uid) DO UPDATE SET device = excluded.device, seen_at = excluded.seen_at", uid, device || null);
+    return { kind: 'unknown', uid };
+  }
+  if (t.player_id) return { kind: 'player', uid, player: getPlayer(t.player_id) };
+  const e = store.get('SELECT e.id, e.label, e.region, e.serial, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', t.edition_id);
+  return { kind: 'game', uid, edition: { ...e, cover: coverUrl(e.id) }, discs: discsFor(e.id) };
+}
+
+// ---------- sessions ----------
+function startSession({ playerId, editionId, device }) {
+  const p = getPlayer(playerId);
+  if (!p) throw Object.assign(new Error('Unknown player'), { status: 404 });
+  if (p.remaining === 0) return { allowed: false, remaining: 0, player: p };
+  const r = store.run('INSERT INTO play_sessions(player_id, edition_id, device, day) VALUES(?,?,?,?)', p.id, editionId || null, device || null, today());
+  return { allowed: true, session: Number(r.lastInsertRowid), remaining: p.remaining, player: p };
+}
+
+/** Add played seconds to a session. Returns the seconds left (null: no limit). */
+function tickSession(sessionId, seconds, { end = false } = {}) {
+  const s = store.get('SELECT * FROM play_sessions WHERE id = ?', sessionId);
+  if (!s) throw Object.assign(new Error('Unknown session'), { status: 404 });
+  const add = Math.max(0, Math.min(Math.round(Number(seconds) || 0), 3600));
+  const day = today();
+  if (s.day !== day && add) {
+    // played past midnight: the new day's time is counted on a new row
+    store.run("UPDATE play_sessions SET ended_at = datetime('now') WHERE id = ?", s.id);
+    const r = store.run('INSERT INTO play_sessions(player_id, edition_id, device, day, seconds) VALUES(?,?,?,?,?)', s.player_id, s.edition_id, s.device, day, add);
+    sessionId = Number(r.lastInsertRowid);
+  } else {
+    store.run("UPDATE play_sessions SET seconds = seconds + ?, updated_at = datetime('now') WHERE id = ?", add, s.id);
+  }
+  if (end) store.run("UPDATE play_sessions SET ended_at = datetime('now') WHERE id = ?", sessionId);
+  const p = store.get('SELECT * FROM players WHERE id = ?', s.player_id);
+  return { session: sessionId, remaining: p ? remaining(p) : null };
+}
+
+function recentSessions(limit = 15) {
+  return store.all(
+    `SELECT s.*, p.name player, p.colour, g.title FROM play_sessions s
+     LEFT JOIN players p ON p.id = s.player_id LEFT JOIN editions e ON e.id = s.edition_id LEFT JOIN games g ON g.id = e.game_id
+     WHERE s.seconds > 0 OR s.ended_at IS NULL ORDER BY s.id DESC LIMIT ?`,
+    limit
+  );
+}
+
+// ---------- saves ----------
+function savePath(playerId, editionId, kind) {
+  if (!SAVE_KINDS.includes(kind)) throw Object.assign(new Error('Unknown save kind'), { status: 400 });
+  return path.join(savesDir, `p${Number(playerId)}`, `ed${Number(editionId)}.${kind}`);
+}
+
+function saveInfo(playerId, editionId) {
+  const out = {};
+  for (const r of store.all('SELECT * FROM saves WHERE player_id = ? AND edition_id = ?', playerId, editionId)) {
+    if (fs.existsSync(savePath(playerId, editionId, r.kind))) out[r.kind] = { size: r.size, sha1: r.sha1, updated_at: r.updated_at, device: r.device };
+  }
+  return out;
+}
+
+function putSave(playerId, editionId, kind, buf, device) {
+  if (!store.get('SELECT id FROM players WHERE id = ?', playerId)) throw Object.assign(new Error('Unknown player'), { status: 404 });
+  if (!store.get('SELECT id FROM editions WHERE id = ?', editionId)) throw Object.assign(new Error('Unknown edition'), { status: 404 });
+  if (!buf?.length) throw Object.assign(new Error('Empty save'), { status: 400 });
+  const file = savePath(playerId, editionId, kind);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // keep the previous version, in case a save goes wrong
+  if (fs.existsSync(file)) fs.copyFileSync(file, file + '.prev');
+  fs.writeFileSync(file + '.part', buf);
+  fs.renameSync(file + '.part', file);
+  const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
+  store.run(
+    "INSERT INTO saves(player_id, edition_id, kind, size, sha1, device, updated_at) VALUES(?,?,?,?,?,?,datetime('now')) ON CONFLICT(player_id, edition_id, kind) DO UPDATE SET size = excluded.size, sha1 = excluded.sha1, device = excluded.device, updated_at = excluded.updated_at",
+    playerId, editionId, kind, buf.length, sha1, device || null
+  );
+  return { size: buf.length, sha1 };
+}
+
+function deleteSave(playerId, editionId, kind) {
+  const file = savePath(playerId, editionId, kind);
+  fs.rmSync(file, { force: true });
+  fs.rmSync(file + '.prev', { force: true });
+  store.run('DELETE FROM saves WHERE player_id = ? AND edition_id = ? AND kind = ?', playerId, editionId, kind);
+}
+
+function listSaves() {
+  return store.all(
+    `SELECT s.*, p.name player, g.title, e.label FROM saves s JOIN players p ON p.id = s.player_id
+     JOIN editions e ON e.id = s.edition_id JOIN games g ON g.id = e.game_id ORDER BY s.updated_at DESC`
+  );
+}
+
+// ---------- BIOS ----------
+function listBios() {
+  if (!fs.existsSync(biosDir)) return [];
+  return fs.readdirSync(biosDir).filter((f) => !f.startsWith('.')).sort().map((f) => {
+    const buf = fs.readFileSync(path.join(biosDir, f));
+    const md5 = crypto.createHash('md5').update(buf).digest('hex');
+    return { name: f, size: buf.length, md5, known: KNOWN_BIOS[md5] || null };
+  });
+}
+
+function saveBios(tmpPath, originalName) {
+  const size = fs.statSync(tmpPath).size;
+  if (size !== 512 * 1024) throw Object.assign(new Error(`${originalName} is not a PS1 BIOS (those are exactly 512 KB)`), { status: 400 });
+  let name = path.basename(originalName).replace(/[^\w.-]/g, '_').toLowerCase();
+  if (!name.endsWith('.bin')) name += '.bin';
+  fs.mkdirSync(biosDir, { recursive: true });
+  fs.copyFileSync(tmpPath, path.join(biosDir, name));
+  return listBios().find((b) => b.name === name);
+}
+
+function deleteBios(name) {
+  const f = path.join(biosDir, path.basename(name));
+  if (f.startsWith(biosDir + path.sep)) fs.rmSync(f, { force: true });
+}
+
+function biosFile(name) {
+  const f = path.join(biosDir, path.basename(name));
+  return f.startsWith(biosDir + path.sep) && fs.existsSync(f) ? f : null;
+}
+
+// ---------- devices ----------
+function heartbeat(name, { ip, version, status }) {
+  const n = String(name || 'console').slice(0, 60);
+  store.run(
+    "INSERT INTO devices(name, last_seen, ip, version, status) VALUES(?, datetime('now'), ?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, ip = excluded.ip, version = excluded.version, status = excluded.status",
+    n, ip || null, version || null, JSON.stringify(status || {})
+  );
+}
+
+function listDevices() {
+  return store.all('SELECT *, (julianday(\'now\') - julianday(last_seen)) * 86400 AS ago FROM devices ORDER BY last_seen DESC').map((d) => ({
+    ...d,
+    online: d.ago < 90,
+    status: d.status ? JSON.parse(d.status) : {},
+  }));
+}
+
+function deleteDevice(name) {
+  store.run('DELETE FROM devices WHERE name = ?', name);
+}
+
+/** Everything the console needs to know on start-up and after each heartbeat. */
+function consoleState() {
+  return { players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name) };
+}
+
+module.exports = {
+  today, normUid,
+  listPlayers, getPlayer, createPlayer, updatePlayer, deletePlayer, addBonus, remaining,
+  settings, saveSettings,
+  linkTag, unlinkTag, listTags, resolveTag, discsFor, coverUrl,
+  startSession, tickSession, recentSessions,
+  savePath, saveInfo, putSave, deleteSave, listSaves,
+  listBios, saveBios, deleteBios, biosFile, KNOWN_BIOS,
+  heartbeat, listDevices, deleteDevice, consoleState,
+};

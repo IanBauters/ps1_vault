@@ -219,4 +219,4 @@ function deleteScan(id) {
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { classify, isImage, addImage, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER };
+module.exports = { classify, isImage, addImage, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };

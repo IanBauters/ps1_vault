@@ -1,0 +1,189 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const sharp = require('sharp');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'console-'));
+const env = { ...process.env, DATA_DIR: path.join(tmp, 'data'), INBOX_DIR: path.join(tmp, 'inbox'), PORT: '18093', VAULT_PASSWORD: 'pw', PSXDC_BASE: 'http://127.0.0.1:1/' };
+Object.assign(process.env, { DATA_DIR: env.DATA_DIR, INBOX_DIR: env.INBOX_DIR });
+fs.mkdirSync(path.join(tmp, 'data', 'tmp'), { recursive: true });
+
+const base = 'http://127.0.0.1:18093';
+let server;
+let token;
+const api = async (method, url, body, raw) => {
+  const r = await fetch(base + url, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(raw ? {} : { 'content-type': 'application/json' }) },
+    body: raw ? body : body && JSON.stringify(body),
+  });
+  const ct = r.headers.get('content-type') || '';
+  return { status: r.status, body: ct.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test.before(async () => {
+  // a ripped game to put on a disc
+  const makeFixture = require('./make-fixture');
+  const src = path.join(tmp, 'src', 'Rip');
+  makeFixture(src, { name: 'Console Test (Europe)' });
+  const { importSource } = require('../lib/importer');
+  const rep = await importSource(src);
+  const scans = require('../lib/scans');
+  const disc = path.join(tmp, 'disc.png');
+  await sharp({ create: { width: 900, height: 900, channels: 3, background: '#cc3333' } }).png().toFile(disc);
+  await scans.addImage(rep.editionId, disc, 'disc');
+  const store = require('../lib/db');
+  store.setting('psxdc_auto', '0');
+  token = require('../lib/auth').apiToken();
+  test.editionId = rep.editionId;
+
+  server = spawn(process.execPath, ['index.js'], { cwd: path.join(__dirname, '..'), env, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (let i = 0; i < 50; i++) {
+    try {
+      if ((await fetch(base + '/api/health')).ok) break;
+    } catch {
+      /* not up yet */
+    }
+    await wait(100);
+  }
+});
+test.after(() => server?.kill());
+
+test('refuses the console API without the token', async () => {
+  const r = await fetch(base + '/api/console/overview');
+  assert.equal(r.status, 401);
+});
+
+test('players, daily limit and bonus time', async () => {
+  const dad = await api('POST', '/api/console/players', { name: 'Ian' });
+  assert.equal(dad.status, 200);
+  assert.equal(dad.body.remaining, null);
+  const kid = await api('POST', '/api/console/players', { name: 'Kid', daily_minutes: 30, colour: '#ff00aa' });
+  assert.equal(kid.body.remaining, 1800);
+  test.kid = kid.body.id;
+  test.dad = dad.body.id;
+
+  const bad = await api('PATCH', `/api/console/players/${kid.body.id}`, { daily_minutes: 5000 });
+  assert.equal(bad.status, 400);
+
+  const s = await api('POST', '/api/console/sessions', { player_id: kid.body.id, edition_id: test.editionId, device: 'tv' });
+  assert.equal(s.body.allowed, true);
+  let t = await api('POST', `/api/console/sessions/${s.body.session}`, { seconds: 1700 });
+  assert.equal(t.body.remaining, 100);
+  t = await api('POST', `/api/console/sessions/${s.body.session}`, { seconds: 200, end: true });
+  assert.equal(t.body.remaining, 0);
+  const no = await api('POST', '/api/console/sessions', { player_id: kid.body.id, edition_id: test.editionId });
+  assert.equal(no.body.allowed, false);
+
+  const b = await api('POST', `/api/console/players/${kid.body.id}/bonus`, { minutes: 15 });
+  assert.equal(b.body.bonus_today, 15);
+  assert.equal(b.body.remaining, 15 * 60 - 100); // 100 s over the limit were played already
+  const back = await api('POST', `/api/console/players/${kid.body.id}/bonus`, { minutes: -60 });
+  assert.equal(back.body.bonus_today, 0);
+});
+
+test('tags: unknown, linked to a game (builds the CHD), linked to a player', async () => {
+  const u = await api('POST', '/api/console/scan', { uid: '04:a1:b2:c3:d4:e5:f6', device: 'tv' });
+  assert.equal(u.body.kind, 'unknown');
+  assert.equal(u.body.uid, '04A1B2C3D4E5F6');
+  let ov = await api('GET', '/api/console/overview');
+  assert.equal(ov.body.tags.unknown[0].uid, '04A1B2C3D4E5F6');
+
+  await api('POST', '/api/console/tags', { uid: '04A1B2C3D4E5F6', edition_id: test.editionId });
+  ov = await api('GET', '/api/console/overview');
+  assert.equal(ov.body.tags.unknown.length, 0);
+  assert.equal(ov.body.tags.games[0].edition_id, test.editionId);
+
+  let g;
+  for (let i = 0; i < 100; i++) {
+    g = await api('POST', '/api/console/scan', { uid: '04A1B2C3D4E5F6', device: 'tv' });
+    if (g.body.discs.every((d) => d.ready)) break;
+    await wait(200);
+  }
+  assert.equal(g.body.kind, 'game');
+  assert.equal(g.body.edition.title, 'Rip');
+  assert.ok(g.body.discs[0].ready);
+  const chd = await api('GET', `/api/console/chd/${g.body.discs[0].dump_id}`);
+  assert.equal(chd.status, 200);
+  assert.equal(chd.body.subarray(0, 8).toString(), 'MComprHD');
+
+  await api('POST', '/api/console/tags', { uid: 'AABBCCDD', player_id: test.kid });
+  const p = await api('POST', '/api/console/scan', { uid: 'aabbccdd' });
+  assert.equal(p.body.kind, 'player');
+  assert.equal(p.body.player.name, 'Kid');
+  // a second token for the same player replaces the first
+  await api('POST', '/api/console/tags', { uid: '11223344', player_id: test.kid });
+  assert.equal((await api('POST', '/api/console/scan', { uid: 'AABBCCDD' })).body.kind, 'unknown');
+});
+
+test('saves go up and come back down, keeping the previous one', async () => {
+  const card = Buffer.alloc(128 * 1024, 7);
+  const put = await api('PUT', `/api/console/saves/${test.dad}/${test.editionId}/card?device=tv`, card, true);
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  await api('PUT', `/api/console/saves/${test.dad}/${test.editionId}/card`, Buffer.alloc(128 * 1024, 8), true);
+  const info = await api('GET', `/api/console/saves/${test.dad}/${test.editionId}`);
+  assert.equal(info.body.card.size, 128 * 1024);
+  const got = await api('GET', `/api/console/saves/${test.dad}/${test.editionId}/card`);
+  assert.equal(got.body[0], 8);
+  const none = await api('GET', `/api/console/saves/${test.kid}/${test.editionId}/state`);
+  assert.equal(none.status, 404);
+  const bad = await api('PUT', `/api/console/saves/${test.dad}/${test.editionId}/oops`, card, true);
+  assert.equal(bad.status, 400);
+});
+
+test('BIOS upload checks the size', async () => {
+  const fd = new FormData();
+  fd.append('files', new Blob([Buffer.alloc(512 * 1024, 1)]), 'SCPH5502.BIN');
+  const ok = await api('POST', '/api/console/bios', fd, true);
+  assert.equal(ok.body.saved[0].name, 'scph5502.bin');
+  const fd2 = new FormData();
+  fd2.append('files', new Blob([Buffer.alloc(1000)]), 'notabios.bin');
+  const bad = await api('POST', '/api/console/bios', fd2, true);
+  assert.equal(bad.status, 400);
+  const hb = await api('POST', '/api/console/heartbeat', { device: 'tv', version: '0.1.0', status: { state: 'idle' } });
+  assert.deepEqual(hb.body.bios, ['scph5502.bin']);
+  assert.equal(hb.body.players.length, 2);
+  const ov = await api('GET', '/api/console/overview');
+  assert.equal(ov.body.devices[0].name, 'tv');
+  assert.equal(ov.body.devices[0].online, true);
+});
+
+test('mini disc STL is a closed solid of the right size', async () => {
+  const r = await api('GET', '/download/console/mini-disc.stl');
+  const stl = r.body;
+  const n = stl.readUInt32LE(80);
+  assert.equal(stl.length, 84 + n * 50);
+  let min = [Infinity, Infinity, Infinity];
+  let max = [-Infinity, -Infinity, -Infinity];
+  const edges = new Map();
+  const key = (o) => [0, 1, 2].map((k) => stl.readFloatLE(o + k * 4).toFixed(3).replace(/^-(0\.0+)$/, '$1')).join(',');
+  for (let i = 0; i < n; i++) {
+    const o = 84 + i * 50 + 12;
+    const v = [0, 1, 2].map((j) => key(o + j * 12));
+    for (let j = 0; j < 3; j++) {
+      const p = v[j].split(',').map(Number);
+      min = min.map((m, k) => Math.min(m, p[k]));
+      max = max.map((m, k) => Math.max(m, p[k]));
+      const e = [v[j], v[(j + 1) % 3]].sort().join('|');
+      edges.set(e, (edges.get(e) || 0) + 1);
+    }
+  }
+  assert.ok(Math.abs(max[0] - min[0] - 80) < 0.01);
+  assert.ok(Math.abs(max[2] - min[2] - 2.4) < 0.01);
+  // watertight: every edge is shared by exactly two triangles
+  assert.ok([...edges.values()].every((c) => c === 2));
+});
+
+test('label sheet is an A4 PDF', async () => {
+  const r = await api('GET', `/download/console/labels.pdf?ed=${test.editionId},${test.editionId}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.subarray(0, 5).toString(), '%PDF-');
+  assert.match(r.body.toString('latin1'), /MediaBox \[0 0 595\.\d+ 841\.\d+\]/);
+  const none = await api('GET', '/download/console/labels.pdf?ed=');
+  assert.equal(none.status, 400);
+});

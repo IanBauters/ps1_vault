@@ -1,0 +1,16 @@
+{
+  "name": "ps1-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The disc console for PS1 Vault: put a mini disc on the reader and the game starts",
+  "main": "index.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "sharp": "^0.35.6"
+  }
+}

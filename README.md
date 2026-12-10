@@ -56,6 +56,59 @@ One folder or zip = one edition. Inside it:
 
 A scan-only zip is matched to a game by its name (`Magical_Racing_Tour.zip` finds *Walt Disney World Quest: Magical Racing Tour*).
 
+## Disc console
+
+A Raspberry Pi under the TV that plays a game when you put a mini disc on it. Each disc is a printed 80 mm disc with an NFC tag inside and the game's disc print on top. Everyone has their own saves, and a player can have a daily time limit (with extra time granted from your phone in the vault). Lifting the disc saves the game; putting it back carries on where you left off.
+
+### What you need
+
+- A Raspberry Pi 3B+ or newer, with a power supply and a 16 GB (or bigger) microSD card
+- A PN532 NFC module (the red "PN532 NFC RFID module V3" board, about €10) and 4 female-to-female jumper wires
+- 25 mm NTAG215 NFC coin tags: one per game, one per player
+- A USB controller
+- A4 sticker paper for the labels
+
+### Wiring the reader (UART, the default)
+
+Set both switches on the PN532 to **off** (that's UART, also called HSU). Then connect it to the Pi's pins:
+
+| PN532 | Raspberry Pi |
+| --- | --- |
+| VCC | pin 1 (3.3 V) |
+| GND | pin 6 |
+| TXD | pin 10 (GPIO 15, RXD) |
+| RXD | pin 8 (GPIO 14, TXD) |
+
+Using I2C instead: switch 1 **on**, switch 2 off, connect SDA to pin 3 and SCL to pin 5, and set `reader=i2c` in `ps1console.txt`.
+
+Lay the reader flat with the disc resting on it, centred over the antenna.
+
+### Set up the Pi
+
+1. Download the [SD card image](https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz).
+2. Write it with Raspberry Pi Imager: **Choose OS → Use custom**.
+3. Open the card's `bootfs` on your Mac and edit **ps1console.txt**: the vault address (as you open it in the browser), the console key (in the vault under **Console**), a name, and your Wi-Fi. The Wi-Fi password is removed from the file once it has been used.
+4. Put the card in the Pi, connect the TV and switch it on. The console appears on the vault's Console page within a minute.
+
+The console also has its own page at `http://ps1console.local` (or its IP address, shown on the TV until it's set up) for the same settings and a reader check.
+
+### Making the discs
+
+On the vault's Console page:
+
+1. Download the **mini disc** model and print it flat side up, no supports.
+2. Press a coin tag into the pocket underneath with a drop of glue.
+3. Tick the games under **Discs** and print their labels at 100 % on sticker paper. Cut along the grey line.
+4. Put a new disc on the console: it shows up under **Discs** as a new tag. Link it to a game, or to a player for a player token.
+
+The first time a game is played, the vault makes its CHD and the console copies it to the SD card. After that it starts straight away. When the card fills up, the games played longest ago are removed from it (they stay in the vault).
+
+### Saves and play time
+
+Memory card saves and "where you stopped" (an automatic save state) are kept per player and per game in the vault's `saves` folder, with the previous version next to each. Memory card saves are standard 128 KB cards: download one from the Console page and DuckStation can use it.
+
+The console software comes with the vault, so when Watchtower updates the vault, the console updates itself the next time it's idle.
+
 ## Configuration
 
 | Variable | Default | Purpose |

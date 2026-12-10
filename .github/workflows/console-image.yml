@@ -1,0 +1,55 @@
+name: Console SD card image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'player/**'
+      - 'image/**'
+      - '.github/workflows/console-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: console-image
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the console against a real vault
+        run: |
+          sudo apt-get update && sudo apt-get install -y mame-tools p7zip-full poppler-utils ghostscript genisoimage fonts-dejavu-core
+          (cd server && npm ci)
+          (cd player && npm install --no-audit --no-fund && npm test)
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y parted e2fsprogs xz-utils unzip curl
+      - name: Build the image
+        id: build
+        run: sudo -E env "PATH=$PATH" OUT="$GITHUB_WORKSPACE/out" GITHUB_OUTPUT="$GITHUB_OUTPUT" ./image/build.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          TAG="console-v$VERSION"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Console $VERSION" --notes "SD card image for the PS1 Vault disc console (Raspberry Pi 3B+ and newer). Write it with Raspberry Pi Imager (Use custom), then fill in ps1console.txt on the card." --latest
+          fi
+          gh release upload "$TAG" out/ps1-console.img.xz --clobber

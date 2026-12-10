@@ -1,0 +1,25 @@
+[Unit]
+Description=PS1 Vault console
+After=network.target sound.target systemd-udevd.service
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ps1console
+ExecStart=/usr/bin/node /opt/ps1console/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+Environment=XDG_RUNTIME_DIR=/run/ps1console
+RuntimeDirectory=ps1console
+RuntimeDirectoryMode=0700
+# the console owns the TV
+StandardInput=tty-force
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

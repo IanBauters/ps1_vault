@@ -420,6 +420,44 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .viewer .nav-btn { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; }
 .viewer .nav-btn.prev { left: 12px; } .viewer .nav-btn.next { right: 12px; }
 @media (max-width: 860px) { .viewer .stage { padding: 0 8px 70px; } .viewer .stage img { max-width: 100%; } .viewer .nav-btn { top: auto; bottom: 16px; transform: none; } .cond .f { grid-template-columns: 1fr 130px; } }
+
+/* disc console */
+.who { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; flex: none; }
+.prow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.prow + .prow { border-top: 1px solid var(--line); }
+.prow .tx { flex: 1; min-width: 0; }
+.prow .tx b { display: block; font-weight: 600; font-size: 14px; }
+.prow .tx span { color: var(--muted); font-size: 12.5px; }
+.prow .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.tbar { height: 6px; border-radius: 99px; background: var(--tile); overflow: hidden; margin-top: 6px; max-width: 220px; }
+.tbar > i { display: block; height: 100%; border-radius: inherit; }
+.dev { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: var(--r-sm); background: var(--tile); }
+.dev + .dev { margin-top: 10px; }
+.dev .art { width: 54px; height: 54px; border-radius: 10px; overflow: hidden; flex: none; background: var(--card); display: grid; place-items: center; color: var(--muted); }
+.dev .art img { width: 100%; height: 100%; object-fit: cover; }
+.dev .tx { flex: 1; min-width: 0; }
+.dev .tx b { display: block; font-size: 14px; }
+.dev .tx span { font-size: 12.5px; color: var(--muted); }
+.drow { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.drow + .drow { border-top: 1px solid var(--line); }
+.drow .ic { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; flex: none; background: var(--tile); }
+.drow .ic img { width: 100%; height: 100%; object-fit: cover; }
+.drow .tx { flex: 1; min-width: 0; }
+.drow .tx b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drow .tx span { font-size: 12px; color: var(--muted); }
+.drow input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.newtag { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: var(--r-sm); background: var(--accent-soft); }
+.newtag + .newtag { margin-top: 8px; }
+.newtag .tx { flex: 1; min-width: 0; font-size: 13.5px; }
+.steps { margin: 0 0 4px; padding-left: 20px; font-size: 13.5px; line-height: 1.6; }
+.steps li + li { margin-top: 4px; }
+.cgrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.cgrid > div > .panel + .panel { margin-top: 20px; }
+@media (max-width: 1100px) { .cgrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .prow.lim { flex-wrap: wrap; } .prow.lim .acts { width: 100%; padding-left: 46px; justify-content: flex-start; } .dev { flex-wrap: wrap; } .dev .tx { flex-basis: calc(100% - 70px); } }
+#defPlayer { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--tile); color: var(--ink); font: inherit; font-size: 13.5px; }
+.modal input[type=color] { height: 44px; padding: 4px; cursor: pointer; }
+.cgrid .panel { min-width: 0; }
 </style>
 </head>
 <body>
@@ -459,6 +497,11 @@ const P = {
   heart: '<path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 5.5 5.5 5.5 0 0 1 21.5 12C19 16.5 12 21 12 21z"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
+  pad: '<path d="M7 7h10a5 5 0 0 1 4.9 6l-.8 3.6a2.6 2.6 0 0 1-4.5 1.2L14.4 15H9.6l-2.2 2.8a2.6 2.6 0 0 1-4.5-1.2L2.1 13A5 5 0 0 1 7 7z"/><path d="M7 10v3M5.5 11.5h3"/><circle cx="16" cy="10.6" r=".7"/><circle cx="17.8" cy="12.6" r=".7"/>',
+  tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  printer: '<path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><path d="M6 14h12v7H6z"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
 };
 const DUCK = '<path d="M8.5,5A1.5,1.5 0 0,0 7,6.5A1.5,1.5 0 0,0 8.5,8A1.5,1.5 0 0,0 10,6.5A1.5,1.5 0 0,0 8.5,5M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14 22,12 22,12C22,12 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z"/>';
 const ic = (n, cls = 'i') => n === 'duck' ? `<svg class="${cls} fill" viewBox="0 0 24 24" aria-hidden="true">${DUCK}</svg>` : `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -552,6 +595,7 @@ const NAV = [
   { v: 'overview', label: 'Overview', icon: 'grid' },
   { v: 'library', label: 'Library', icon: 'library' },
   { v: 'import', label: 'Import', icon: 'inbox' },
+  { v: 'console', label: 'Console', icon: 'pad' },
   { v: 'settings', label: 'Settings', icon: 'gear' },
 ];
 
@@ -785,6 +829,109 @@ const Views = {
     } });
   }); },
 
+  async console() {
+    setTitle('Console');
+    const o = await api('GET', 'api/console/overview');
+    S.console = o;
+    const mins = (sec) => sec == null ? '' : sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.round(sec % 3600 / 60)} min` : `${Math.round(sec / 60)} min`;
+    const who = (p) => `<span class="who" style="background:${esc(p?.colour || '#94a3b8')}">${esc(initials(p?.name || '?'))}</span>`;
+    const pById = Object.fromEntries(o.players.map(p => [p.id, p]));
+    const devState = (d) => {
+      const st = d.status || {};
+      const p = st.player ? pById[st.player.id] || st.player : null;
+      const name = p?.name || 'Nobody';
+      if (!d.online) return `Offline · last seen ${ago(d.last_seen.replace(' ', 'T') + 'Z')}`;
+      switch (st.state) {
+        case 'playing': return `${esc(name)} is playing <b style="display:inline;font-size:inherit">${esc(st.edition?.title || 'a game')}</b>${st.remaining != null ? ` · ${mins(st.remaining)} left` : ''}`;
+        case 'loading': return `Getting ${esc(st.edition?.title || 'the game')} ready${st.progress ? ` · ${Math.round(st.progress * 100)}%` : ''}`;
+        case 'timesup': return `Time’s up for ${esc(name)}`;
+        case 'error': return `Problem: ${esc(st.message || 'unknown')}`;
+        default: return `Waiting for a disc · ${esc(name)} is up`;
+      }
+    };
+    const outdated = (d) => o.player.version && d.version && d.version !== o.player.version;
+    const devices = o.devices.length ? o.devices.map(d => {
+      const st = d.status || {};
+      const cover = st.state === 'playing' || st.state === 'loading' ? o.tags.games.find(t => t.edition_id === st.edition?.id)?.cover : null;
+      return `<div class="dev"><div class="art">${cover ? `<img src="${esc(cover)}" alt="">` : ic('pad')}</div>
+        <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span></div>
+        ${d.online ? (outdated(d) ? '<span class="pill warn">Updating</span>' : '<span class="pill good">Online</span>') : '<span class="pill grey">Offline</span>'}
+        ${d.online ? '' : `<button class="ibtn" data-act="del-device" data-name="${esc(d.name)}" title="Forget this console" aria-label="Forget">${ic('trash')}</button>`}</div>`;
+    }).join('') : `<p>No console has checked in yet. To set one up:</p>
+      <ol class="steps">
+        <li>Download the <a href="https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz" style="color:var(--accent)">SD card image</a> and write it with Raspberry Pi Imager (Use custom).</li>
+        <li>Open the SD card's <span class="mono">bootfs</span> on your Mac and fill in <span class="mono">ps1console.txt</span>: Wi-Fi, this address and the key below.</li>
+        <li>Put the card in the Pi and switch it on. It shows up here within a minute.</li>
+      </ol>`;
+    const playerRow = (p) => {
+      const limit = p.daily_minutes != null;
+      const total = limit ? (p.daily_minutes + p.bonus_today) * 60 : 0;
+      const pct = limit && total ? Math.min(100, Math.round(p.played_today / total * 100)) : 0;
+      return `<div class="prow ${limit ? 'lim' : ''}">${who(p)}
+        <div class="tx"><b>${esc(p.name)} ${p.tag ? '' : '<span class="pill grey" style="margin-left:6px">No token</span>'}</b>
+          <span>${limit ? `${mins(p.played_today)} played today · <b style="display:inline;color:var(--ink)">${mins(p.remaining)} left</b>${p.bonus_today ? ` (incl. ${p.bonus_today} min extra)` : ''}` : `No time limit${p.played_today ? ` · ${mins(p.played_today)} played today` : ''}`}</span>
+          ${limit ? `<div class="tbar"><i style="width:${pct}%;background:${p.remaining ? esc(p.colour) : 'var(--bad)'}"></i></div>` : ''}</div>
+        <div class="acts">${limit ? `<button class="btn soft sm" data-act="bonus" data-id="${p.id}" data-m="15">+15 min</button><button class="btn soft sm" data-act="bonus" data-id="${p.id}" data-m="30">+30</button>` : ''}
+          <button class="ibtn" data-act="edit-player" data-id="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit">${ic('edit')}</button></div></div>`;
+    };
+    const unknown = o.tags.unknown.map(t => `<div class="newtag">${ic('tag')}<div class="tx"><b>New tag</b> <span class="mono">${esc(t.uid)}</span><br><span class="hint">Read ${ago(t.seen_at.replace(' ', 'T') + 'Z')}${t.device ? ` on ${esc(t.device)}` : ''}</span></div>
+      <button class="btn sm" data-act="link-tag" data-uid="${esc(t.uid)}">Link</button></div>`).join('');
+    const sel = S.labelSel || new Set();
+    const discsList = o.tags.games.map(t => `<div class="drow"><input type="checkbox" data-label="${t.edition_id}" ${sel.has(t.edition_id) ? 'checked' : ''} aria-label="Print a label for ${esc(t.title)}">
+      <div class="ic">${t.cover ? `<img src="${esc(t.cover.replace(/(\.\w+)$/, '_t$1'))}" alt="">` : ''}</div>
+      <div class="tx"><b>${esc(t.title)}</b><span>${esc(edName(t))} · <span class="mono">${esc(t.uid)}</span>${t.ready ? '' : ' · <span style="color:var(--warn)">getting ready</span>'}</span></div>
+      <button class="ibtn" data-act="unlink-tag" data-uid="${esc(t.uid)}" data-title="${esc(t.title)}" aria-label="Unlink" title="Unlink this tag">${ic('x')}</button></div>`).join('');
+    const savesByKey = {};
+    o.saves.forEach(sv => { const k = sv.player_id + ':' + sv.edition_id; (savesByKey[k] ||= { ...sv, kinds: [] }).kinds.push(sv); });
+    const saves = Object.values(savesByKey).slice(0, 30).map(sv => `<div class="drow"><div class="tx"><b>${esc(sv.title)}</b><span>${esc(sv.player)} · ${sv.kinds.map(k => k.kind === 'card' ? 'memory card' : 'where you stopped').join(' + ')} · ${ago(sv.updated_at.replace(' ', 'T') + 'Z')}</span></div>
+      ${sv.kinds.some(k => k.kind === 'card') ? `<a class="ibtn" href="api/console/saves/${sv.player_id}/${sv.edition_id}/card" download="${esc(discsSafe(sv.title))}.mcd" title="Download the memory card for DuckStation" aria-label="Download memory card">${ic('download')}</a>` : ''}
+      <button class="ibtn" data-act="del-save" data-p="${sv.player_id}" data-e="${sv.edition_id}" data-title="${esc(sv.title)}" data-player="${esc(sv.player)}" aria-label="Delete save" title="Delete">${ic('trash')}</button></div>`).join('');
+    return `<div class="cgrid"><div>
+      <div class="panel"><div class="panel-h"><h3>Consoles</h3></div>${devices}</div>
+      <div class="panel"><div class="panel-h"><h3>Players</h3><button class="btn sm" data-act="new-player">${ic('plus')} Add player</button></div>
+        ${o.players.length ? o.players.map(playerRow).join('') : '<p class="hint" style="margin:0">Add everyone who plays. Each player gets their own saves, and a daily time limit if you want one.</p>'}
+        ${o.players.length ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+          <label for="defPlayer" style="font-size:13.5px;font-weight:500">Without a token, play as</label>
+          <select id="defPlayer" data-console-set="default_player" style="width:auto">${[['', 'Nobody, tap a token first'], ...o.players.map(p => [p.id, p.name])].map(([v, l]) => `<option value="${v}" ${String(o.settings.default_player ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+          <span class="hint">Back to this after ${o.settings.reset_minutes} min without a disc.</span></div>` : ''}</div>
+      <div class="panel"><div class="panel-h"><h3>Discs</h3>${o.tags.games.length ? `<button class="btn soft sm" data-act="print-labels">${ic('printer')} Print labels${sel.size ? ` (${sel.size})` : ''}</button>` : ''}</div>
+        ${unknown ? `<div style="margin-bottom:14px">${unknown}</div>` : ''}
+        ${discsList || '<p class="hint" style="margin:0">Put a mini disc with a new tag on the console. It appears here, and you link it to a game or a player.</p>'}</div>
+      ${saves ? `<div class="panel"><div class="panel-h"><h3>Saves</h3></div>
+        <p class="hint" style="margin-top:-6px">Memory card saves work in DuckStation too: download one and load it as the game's card.</p>${saves}</div>` : ''}
+    </div><div>
+      <div class="panel"><div class="panel-h"><h3>Make the discs</h3></div>
+        <ol class="steps">
+          <li>Print the <a href="download/console/mini-disc.stl" style="color:var(--accent)">mini disc</a> (80 mm, the size of a mini CD) in PLA, flat side up. No supports needed.</li>
+          <li>Press a 25 mm NTAG215 coin into the pocket underneath, with a drop of glue.</li>
+          <li>Tick the games under Discs and print their labels on A4 sticker paper at 100 %. Cut along the grey line and stick one on top.</li>
+          <li>Put the disc on the console: it shows up as a new tag, ready to link.</li>
+        </ol></div>
+      <div class="panel"><div class="panel-h"><h3>PS1 BIOS</h3><button class="btn ghost sm" data-act="bios-upload">${ic('upload')} Add</button></div>
+        <p>Games run without one, but a dump of your own PS1's BIOS gives the best compatibility. The console downloads it from here.</p>
+        ${o.bios.length ? o.bios.map(b => `<div class="compat"><div><b class="mono">${esc(b.name)}</b><span>${b.known ? esc(b.known) : 'Not a known version, but it may work'}</span></div><button class="ibtn" data-act="del-bios" data-name="${esc(b.name)}" aria-label="Delete" title="Delete">${ic('trash')}</button></div>`).join('') : '<span class="pill grey">None added</span>'}
+        <input type="file" id="biosIn" multiple hidden></div>
+      <div class="panel"><div class="panel-h"><h3>Console key</h3></div>
+        <p>Put this address and key in <span class="mono">ps1console.txt</span> on the SD card, or on the console's own setup page.</p>
+        <dl class="kv" style="margin:0 0 8px"><dt>Address</dt><dd class="mono">${esc(location.origin)}</dd></dl>
+        <div class="cmd"><code id="ckey">…</code><button class="ibtn" data-act="copy-key" aria-label="Copy key">${ic('copy')}</button></div>
+        ${o.player.version ? `<p class="hint" style="margin:10px 0 0">Console software ${esc(o.player.version)}. Consoles update themselves from the vault.</p>` : ''}</div>
+      ${o.sessions.length ? `<div class="panel"><div class="panel-h"><h3>Recently played</h3></div>${o.sessions.slice(0, 8).map(x => `<div class="drow">${who({ name: x.player, colour: x.colour })}<div class="tx"><b>${esc(x.title || 'A game')}</b><span>${esc(x.player || '')} · ${mins(x.seconds) || 'just started'} · ${ago(x.started_at.replace(' ', 'T') + 'Z')}</span></div>${x.ended_at ? '' : '<span class="pill good">Now</span>'}</div>`).join('')}</div>` : ''}
+    </div></div>`;
+  },
+  async after_console() {
+    $('#biosIn')?.addEventListener('change', async (e) => { const fd = new FormData(); [...e.target.files].forEach(f => fd.append('files', f, f.name)); try { const r = await uploadForm('api/console/bios', fd); toast(r.saved.map(b => b.known || b.name).join(', ') + ' added'); } catch (err) { toast(err.message); } render(); });
+    api('GET', 'api/settings').then(s => { const k = $('#ckey'); if (k) { k.textContent = s.apiToken; k.dataset.key = s.apiToken; } }).catch(() => {});
+    clearInterval(S.consoleTimer);
+    S.consoleTimer = setInterval(async () => {
+      if (S.route.v !== 'console') return clearInterval(S.consoleTimer);
+      if ($('#modal') || document.hidden) return;
+      const y = window.scrollY;
+      const html = await Views.console().catch(() => null);
+      if (html && S.route.v === 'console' && !$('#modal')) { $('#view').innerHTML = html; Views.after_console(); window.scrollTo(0, y); }
+    }, 8000);
+  },
+
   async settings() {
     setTitle('Settings');
     const [s, st] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats')]);
@@ -929,6 +1076,56 @@ function psxdcStatus(e) {
   if (x.status === 'found') return `<span>Info from <a href="${esc(x.url)}" target="_blank" rel="noopener">PlayStation DataCenter</a> · ${ago(x.fetched)}</span>`;
   if (x.status === 'missing') return `<span>${esc(x.serial)} isn't on PlayStation DataCenter yet.</span>`;
   return `<span>Not looked up on PlayStation DataCenter yet.</span>`;
+}
+
+/* ============ console modals ============ */
+const discsSafe = (t) => String(t).replace(/[\\/:*?"<>|]+/g, ' ').trim();
+const LIMITS = [['', 'No limit'], ...[15, 30, 45, 60, 90, 120, 180].map(m => [m, m < 60 ? `${m} minutes a day` : `${m / 60} hour${m > 60 ? 's' : ''} a day`.replace('1.5 hours', '1½ hours')])];
+function playerModal(existing) {
+  const cur = existing?.daily_minutes;
+  const opts = LIMITS.some(([v]) => String(v) === String(cur ?? '')) ? LIMITS : [...LIMITS, [cur, `${cur} minutes a day`]];
+  modal({
+    title: existing ? `Edit ${existing.name}` : 'Add player',
+    lead: existing ? '' : 'Everyone gets their own saves. A time limit only applies to this player; tap their token on the console to play as them.',
+    fields: [
+      { name: 'name', label: 'Name', required: true, ph: 'Name' },
+      { name: 'colour', label: 'Colour', type: 'color' },
+      { name: 'daily_minutes', label: 'Play time', type: 'select', options: opts, full: true },
+    ],
+    values: existing ? { ...existing, daily_minutes: existing.daily_minutes ?? '' } : { colour: ['#ec4899', '#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6'][(S.console?.players.length || 0) % 5] },
+    body: existing ? `<div class="compat" style="margin-top:14px"><div><b>Token</b><span>${existing.tag ? `Linked <span class="mono">${esc(existing.tag)}</span>` : 'Not linked yet. Tap a new token on the console, then link it under Discs.'}</span></div></div>` : '',
+    submit: existing ? 'Save' : 'Add player',
+    danger: existing ? 'Delete player' : null,
+    onSubmit: async (d) => {
+      if (!d.name) throw new Error('Give the player a name');
+      const body = { ...d, daily_minutes: d.daily_minutes === '' ? null : Number(d.daily_minutes) };
+      if (existing) await api('PATCH', 'api/console/players/' + existing.id, body); else await api('POST', 'api/console/players', body);
+      closeModal(); toast('Saved'); render();
+    },
+    onDanger: () => confirmBox(`Delete ${existing.name}?`, `${existing.name}'s saves are deleted from the vault too.`, 'Delete player', async () => { await api('DELETE', 'api/console/players/' + existing.id); toast('Player deleted'); render(); }),
+  });
+}
+function linkTagModal(uid) {
+  const o = S.console;
+  const eds = o.editions.filter(e => e.discs > 0);
+  const form = modal({
+    title: 'Link this tag',
+    lead: `Tag <span class="mono">${esc(uid)}</span>. A game disc starts that game; a player token picks who plays.`,
+    fields: [
+      { name: 'kind', label: 'This is', type: 'select', options: [['game', 'A game disc'], ['player', 'A player token']], full: true },
+      { name: 'edition_id', label: 'Game', type: 'select', full: true, options: eds.length ? eds.map(e => [e.id, `${e.title} · ${edName(e)}${e.tag ? ' (has a disc already)' : ''}`]) : [['', 'No ripped games yet']] },
+      { name: 'player_id', label: 'Player', type: 'select', full: true, options: o.players.length ? o.players.map(p => [p.id, p.name]) : [['', 'Add a player first']] },
+    ],
+    submit: 'Link',
+    onSubmit: async (d) => {
+      const body = d.kind === 'game' ? { uid, edition_id: Number(d.edition_id) } : { uid, player_id: Number(d.player_id) };
+      if (!body.edition_id && !body.player_id) throw new Error(d.kind === 'game' ? 'Rip a game first' : 'Add a player first');
+      await api('POST', 'api/console/tags', body);
+      closeModal(); toast(d.kind === 'game' ? 'Linked. The game is being made ready for the console.' : 'Token linked'); render();
+    },
+  });
+  const sync = () => { const g = form.elements.kind.value === 'game'; form.elements.edition_id.closest('.f').hidden = !g; form.elements.player_id.closest('.f').hidden = g; };
+  form.elements.kind.addEventListener('change', sync); sync();
 }
 
 /* ============ modals (Arca's) ============ */
@@ -1183,6 +1380,17 @@ document.addEventListener('click', async (e) => {
       case 'psxdc-auto': await api('POST', 'api/psxdc/settings', { auto: el.dataset.on === '1' }); render(); break;
       case 'psxdc-index': { const r = await api('POST', 'api/psxdc/index'); toast('Reading the PlayStation DataCenter lists…'); watchJob(r.jobId, (j) => { toast(j.status === 'done' ? `${j.result?.entries?.toLocaleString('en-GB')} games listed` : j.message); if (S.route.v === 'settings') render(); }); break; }
       case 'psxdc-all': { const r = await api('POST', 'api/psxdc/lookup-all'); toast('Looking up all games…'); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(`${j.result.found} found, ${j.result.images} images added`); else if (j.status === 'failed') toast(j.message); refreshChrome(); if (S.route.v === 'settings') render(); }); break; }
+      case 'new-player': playerModal(); break;
+      case 'edit-player': playerModal(S.console.players.find(p => p.id === id)); break;
+      case 'bonus': { const p = await api('POST', `api/console/players/${id}/bonus`, { minutes: Number(el.dataset.m) }); toast(`${p.name} has ${Math.round(p.remaining / 60)} min left today`); render(); break; }
+      case 'link-tag': linkTagModal(el.dataset.uid); break;
+      case 'unlink-tag': confirmBox(`Unlink ${el.dataset.title}?`, 'The disc stops working until you link it again. The game stays in the vault.', 'Unlink', async () => { await api('DELETE', 'api/console/tags/' + encodeURIComponent(el.dataset.uid)); render(); }); break;
+      case 'print-labels': { const ids = [...(S.labelSel || [])]; const all = S.console.tags.games.map(t => t.edition_id); window.open('download/console/labels.pdf?ed=' + (ids.length ? ids : all).join(','), '_blank'); break; }
+      case 'del-save': confirmBox(`Delete ${el.dataset.player}'s save?`, `${el.dataset.title} starts from the beginning for ${el.dataset.player}: the memory card and where they stopped are both deleted.`, 'Delete save', async () => { for (const k of ['card', 'state']) await api('DELETE', `api/console/saves/${el.dataset.p}/${el.dataset.e}/${k}`); render(); }); break;
+      case 'bios-upload': $('#biosIn').click(); break;
+      case 'del-bios': confirmBox(`Delete ${el.dataset.name}?`, 'Consoles keep their copy until they next start.', 'Delete', async () => { await api('DELETE', 'api/console/bios/' + encodeURIComponent(el.dataset.name)); render(); }); break;
+      case 'del-device': await api('DELETE', 'api/console/devices/' + encodeURIComponent(el.dataset.name)); render(); break;
+      case 'copy-key': copyText($('#ckey')?.dataset.key || '', 'Key copied'); break;
       case 'get': await getDownload(el.dataset.kind, id); break;
       case 'share': await api('POST', `api/editions/${id}/share-discs`, { from: Number(el.dataset.from) }); toast('Linked to the same disc'); render(); break;
       case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;
@@ -1207,6 +1415,10 @@ document.addEventListener('click', async (e) => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener('change', async (e) => {
+  const lab = e.target.closest('[data-label]');
+  if (lab) { S.labelSel ||= new Set(); const v = Number(lab.dataset.label); lab.checked ? S.labelSel.add(v) : S.labelSel.delete(v); const b = $('[data-act="print-labels"]'); if (b) b.innerHTML = `${ic('printer')} Print labels${S.labelSel.size ? ` (${S.labelSel.size})` : ''}`; return; }
+  const cs = e.target.closest('[data-console-set]');
+  if (cs) { try { await api('POST', 'api/console/settings', { [cs.dataset.consoleSet]: cs.value || null }); toast('Saved'); } catch (err) { toast(err.message); } return; }
   const sel = e.target.closest('[data-cond]'); if (!sel) return;
   try { await api('PATCH', 'api/editions/' + sel.dataset.id, { [sel.dataset.cond]: sel.value }); const ed = S.game.editions.find(x => x.id === Number(sel.dataset.id)); if (ed) ed[sel.dataset.cond] = sel.value; toast('Saved'); } catch (err) { toast(err.message); }
 });

@@ -14,6 +14,8 @@ const scans = require('./lib/scans');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
+const consoleLib = require('./lib/console');
+const printables = require('./lib/printables');
 
 for (const d of [config.mastersDir, config.scansDir, config.cacheDir, config.systemDir, config.tmpDir, config.inboxDir]) fs.mkdirSync(d, { recursive: true });
 // leftovers from an interrupted run
@@ -493,6 +495,127 @@ app.post('/api/psxdc/settings', (req, res) => {
 });
 app.get('/api/psxdc/search', (req, res) => res.json(psxdc.search(req.query.q)));
 app.post('/api/settings/verify', (req, res) => res.json({ jobId: jobs.enqueue('verify', 'Check all discs') }));
+
+// ---------- disc console ----------
+const rawBody = express.raw({ type: () => true, limit: '64mb' });
+const send = (fn) => (req, res, next) => {
+  try {
+    const r = fn(req, res);
+    if (r !== undefined) res.json(r);
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    next(e);
+  }
+};
+function chdJobFor(editionId) {
+  const { e, list } = editionWithDiscs(editionId);
+  if (!e || !list.length) return null;
+  return jobs.enqueue('chd', `DuckStation file: ${e.title} (${e.label || ''})`, { editionId: e.id });
+}
+
+app.get('/api/console/overview', send(() => ({
+  players: consoleLib.listPlayers(),
+  settings: consoleLib.settings(),
+  tags: consoleLib.listTags(),
+  devices: consoleLib.listDevices(),
+  sessions: consoleLib.recentSessions(),
+  saves: consoleLib.listSaves(),
+  bios: consoleLib.listBios(),
+  player: playerBundleInfo(),
+  today: consoleLib.today(),
+  editions: store.all(`SELECT e.id, e.label, e.region, g.title, (SELECT COUNT(*) FROM edition_discs d WHERE d.edition_id = e.id) discs,
+    (SELECT uid FROM tags t WHERE t.edition_id = e.id LIMIT 1) tag FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title, e.id`),
+})));
+app.post('/api/console/players', send((req) => consoleLib.createPlayer(req.body || {})));
+app.patch('/api/console/players/:id', send((req) => consoleLib.updatePlayer(id(req), req.body || {})));
+app.delete('/api/console/players/:id', send((req) => (consoleLib.deletePlayer(id(req)), { ok: true })));
+app.post('/api/console/players/:id/bonus', send((req) => consoleLib.addBonus(id(req), req.body?.minutes)));
+app.post('/api/console/settings', send((req) => consoleLib.saveSettings(req.body || {})));
+app.post('/api/console/tags', send((req) => {
+  const uid = consoleLib.linkTag(req.body?.uid, { editionId: Number(req.body?.edition_id) || null, playerId: Number(req.body?.player_id) || null });
+  if (req.body?.edition_id) chdJobFor(Number(req.body.edition_id)); // get the game ready for the console straight away
+  return { uid };
+}));
+app.delete('/api/console/tags/:uid', send((req) => (consoleLib.unlinkTag(req.params.uid), { ok: true })));
+app.delete('/api/console/devices/:name', send((req) => (consoleLib.deleteDevice(req.params.name), { ok: true })));
+
+// Called by the console itself (with the API token).
+app.post('/api/console/heartbeat', send((req) => {
+  const b = req.body || {};
+  consoleLib.heartbeat(b.device, { ip: req.ip, version: b.version, status: b.status });
+  return { ...consoleLib.consoleState(), player: playerBundleInfo() };
+}));
+app.post('/api/console/scan', send((req) => {
+  const r = consoleLib.resolveTag(req.body?.uid, req.body?.device);
+  if (r.kind === 'game' && r.discs.length && !r.discs.every((d) => d.ready)) r.jobId = chdJobFor(r.edition.id);
+  return r;
+}));
+app.get('/api/console/editions/:id', send((req) => ({ discs: consoleLib.discsFor(id(req)) })));
+app.get('/api/console/chd/:dumpId', (req, res) => {
+  const f = path.join(config.cacheDir, 'chd', `${Number(req.params.dumpId)}.chd`);
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'Not ready yet' });
+  res.sendFile(f);
+});
+app.get('/api/console/sbi/:dumpId', (req, res) => {
+  const d = store.get('SELECT folder, sbi_file FROM dumps WHERE id = ?', Number(req.params.dumpId));
+  if (!d?.sbi_file) return res.status(404).json({ error: 'No SBI file' });
+  res.sendFile(path.join(config.mastersDir, d.folder, d.sbi_file));
+});
+app.post('/api/console/sessions', send((req) => consoleLib.startSession({ playerId: Number(req.body?.player_id), editionId: Number(req.body?.edition_id) || null, device: req.body?.device })));
+app.post('/api/console/sessions/:id', send((req) => consoleLib.tickSession(id(req), req.body?.seconds, { end: !!req.body?.end })));
+app.get('/api/console/saves/:player/:edition', send((req) => consoleLib.saveInfo(Number(req.params.player), Number(req.params.edition))));
+app.get('/api/console/saves/:player/:edition/:kind', send((req, res) => {
+  const f = consoleLib.savePath(Number(req.params.player), Number(req.params.edition), req.params.kind);
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'No save yet' });
+  res.sendFile(f);
+}));
+app.put('/api/console/saves/:player/:edition/:kind', rawBody, send((req) => consoleLib.putSave(Number(req.params.player), Number(req.params.edition), req.params.kind, req.body, req.query.device)));
+app.delete('/api/console/saves/:player/:edition/:kind', send((req) => (consoleLib.deleteSave(Number(req.params.player), Number(req.params.edition), req.params.kind), { ok: true })));
+app.get('/api/console/bios', send(() => consoleLib.listBios()));
+app.post('/api/console/bios', upload.array('files', 10), send((req) => {
+  try {
+    return { saved: (req.files || []).map((f) => consoleLib.saveBios(f.path, f.originalname)), bios: consoleLib.listBios() };
+  } finally {
+    for (const f of req.files || []) fs.rmSync(f.path, { force: true });
+  }
+}));
+app.get('/api/console/bios/:name', (req, res) => {
+  const f = consoleLib.biosFile(req.params.name);
+  if (!f) return res.status(404).json({ error: 'No such BIOS' });
+  res.sendFile(f);
+});
+app.delete('/api/console/bios/:name', send((req) => (consoleLib.deleteBios(req.params.name), { ok: true })));
+app.get('/download/console/mini-disc.stl', (req, res) => {
+  res.attachment(`Mini disc ${printables.DISC.diameter} mm.stl`).type('model/stl').send(printables.miniDiscStl());
+});
+app.get('/download/console/labels.pdf', wrap(async (req, res) => {
+  const ids = String(req.query.ed || '').split(',').map(Number).filter(Boolean);
+  try {
+    const pdf = await printables.labelSheet(ids);
+    res.attachment('Disc labels.pdf').type('application/pdf').send(pdf);
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+}));
+
+// The console's own software ships inside this image, so a vault update also updates the console.
+const PLAYER_DIR = process.env.PLAYER_DIR || path.join(__dirname, '..', 'player');
+function playerBundleInfo() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(PLAYER_DIR, 'package.json'), 'utf8'));
+    return { version: pkg.version, available: true };
+  } catch {
+    return { version: null, available: false };
+  }
+}
+app.get('/api/console/player.tgz', (req, res) => {
+  if (!playerBundleInfo().available) return res.status(404).json({ error: 'No console software in this build' });
+  res.type('application/gzip');
+  const p = require('child_process').spawn('tar', ['-czf', '-', '--exclude=node_modules', '--exclude=test', '-C', PLAYER_DIR, '.']);
+  p.stdout.pipe(res);
+  p.on('error', () => res.destroy());
+});
 
 // Compact list for the phone app.
 app.get('/api/collection', (req, res) => {

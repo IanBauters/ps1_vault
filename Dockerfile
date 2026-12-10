@@ -14,7 +14,9 @@ COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY server/ ./
-RUN rm -rf test
+# the disc console's software, handed out to consoles so they update along with the vault
+COPY player/ /player/
+RUN rm -rf test /player/test
 ARG VAULT_COMMIT=""
 ARG VAULT_BUILD_DATE=""
 ENV NODE_ENV=production DATA_DIR=/data INBOX_DIR=/inbox PORT=8080 VAULT_COMMIT=$VAULT_COMMIT VAULT_BUILD_DATE=$VAULT_BUILD_DATE
