@@ -51,7 +51,7 @@ echo "::group::Install packages"
 chroot root /bin/bash -euxc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends retroarch nodejs npm i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
+  apt-get install -y --no-install-recommends retroarch nodejs i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
   apt-get clean
   rm -rf /var/lib/apt/lists/*
 '
@@ -59,8 +59,11 @@ echo "::endgroup::"
 
 echo "::group::Console software"
 install -d root/opt/ps1console/cores root/opt/ps1console/retroarch
-tar -C "$REPO/player" --exclude=node_modules --exclude=test -cf - . | tar -C root/opt/ps1console -xf -
-chroot root /bin/bash -euxc 'cd /opt/ps1console && npm install --omit=dev --no-audit --no-fund && npm cache clean --force'
+# dependencies are installed here on the (arm64) build machine and copied in, so the image needs no npm
+rm -rf "$WORK/player" && mkdir -p "$WORK/player"
+tar -C "$REPO/player" --exclude=node_modules --exclude=test -cf - . | tar -C "$WORK/player" -xf -
+(cd "$WORK/player" && npm install --omit=dev --no-audit --no-fund --os=linux --cpu=arm64 --libc=glibc)
+cp -a "$WORK/player/." root/opt/ps1console/
 curl -fL --retry 3 -o core.zip "$CORE_URL"
 unzip -o core.zip -d root/opt/ps1console/cores
 curl -fL --retry 3 -o autoconfig.tgz "$AUTOCONFIG_URL"
@@ -117,6 +120,9 @@ echo "::endgroup::"
 mv root/etc/resolv.conf.orig root/etc/resolv.conf 2>/dev/null || rm -f root/etc/resolv.conf
 rm -f root/etc/resolv.conf.build
 sync
+for m in dev/pts dev proc sys boot/firmware ''; do umount "$WORK/root/$m"; done
+# zero the free space so the image compresses well
+zerofree -v "${LOOP}p2" || true
 cleanup
 trap - EXIT
 
