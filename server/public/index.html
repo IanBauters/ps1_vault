@@ -361,8 +361,8 @@ a.btn { text-decoration: none; }
 /* ---- vault additions (same tokens as Arca) ---- */
 .logo.disc { background: linear-gradient(160deg, #8f9bb3, #4d5870); }
 svg.i.fill { fill: currentColor; stroke: none; }
-.card .art.cover { background: var(--tile); border-radius: 12px; padding: 10%; display: grid; place-items: center; }
-.card .art.cover img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; filter: drop-shadow(0 6px 10px rgba(16,24,40,.25)); }
+.card .art.cover { background: var(--tile); border-radius: 12px; overflow: hidden; display: grid; place-items: center; }
+.card .art.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card .art.cover .ph { width: 72%; height: 72%; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 30px; font-weight: 700; }
 .lrow .ic.cover { background: var(--tile); border-radius: 11px; display: grid; place-items: center; overflow: hidden; }
 .lrow .ic.cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -955,7 +955,9 @@ const Views = {
         <dl class="kv" style="margin:0 0 14px"><dt>Game lists</dt><dd>${s.psxdc.index ? `${Number(s.psxdc.index.entries).toLocaleString('en-GB')} serials · ${fmtDate(s.psxdc.index.updated)}` : 'Not read yet'}</dd><dt>Pages kept</dt><dd class="num">${s.psxdc.pages}</dd></dl>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><span style="font-size:13.5px;font-weight:500">Look up new imports automatically</span><div class="seg" role="group"><button class="${s.psxdc.auto ? 'on' : ''}" data-act="psxdc-auto" data-on="1">On</button><button class="${s.psxdc.auto ? '' : 'on'}" data-act="psxdc-auto" data-on="0">Off</button></div></div>
         <button class="btn soft sm" data-act="psxdc-all">${ic('refresh')} Look up all games</button>
-        <button class="btn ghost sm" data-act="psxdc-index">Update the lists</button></div>
+        <button class="btn ghost sm" data-act="psxdc-index">Update the lists</button>
+        <p style="margin:16px 0 10px">Games with no front cover get box art from the <a href="https://github.com/libretro-thumbnails/Sony_-_PlayStation" target="_blank" rel="noopener" style="color:var(--accent)">libretro thumbnails</a> project, marked Web. ${s.covers.missing ? `${s.covers.missing} edition${s.covers.missing === 1 ? ' has' : 's have'} no front cover right now.` : 'Every edition has a front cover.'}</p>
+        <button class="btn soft sm" data-act="covers-missing">${ic('image')} Find missing covers</button></div>
       <div class="panel"><div class="panel-h"><h3>Integrity check</h3></div>
         <p>Re-reads every disc master and compares it with the checksums recorded at import. Run it after moving disks or every few months to catch bit rot early.</p>
         <div id="verifyBox">${verifyBox(st)}</div></div>
@@ -980,8 +982,8 @@ const Views = {
 };
 
 /* ============ game page parts ============ */
-const coverScans = (e) => e.scans.filter(s => s.kind !== 'booklet_page' && s.kind !== 'screenshot').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.source === 'psxdc') - (b.source === 'psxdc') || (a.page || 0) - (b.page || 0));
-const srcBadge = (s) => s.source === 'psxdc' ? '<span class="src" title="From PlayStation DataCenter">PSXDC</span>' : '';
+const coverScans = (e) => e.scans.filter(s => s.kind !== 'booklet_page' && s.kind !== 'screenshot').sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || ({ own: 0, psxdc: 1, web: 2 }[a.source] ?? 0) - ({ own: 0, psxdc: 1, web: 2 }[b.source] ?? 0) || (a.page || 0) - (b.page || 0));
+const srcBadge = (s) => s.source === 'psxdc' ? '<span class="src" title="From PlayStation DataCenter">PSXDC</span>' : s.source === 'web' ? '<span class="src" title="Box art found on the web (libretro thumbnails). Your own scan replaces it.">Web</span>' : '';
 function gameScreens(g) {
   const seen = new Set();
   return g.editions.flatMap(e => e.scans.filter(s => s.kind === 'screenshot')).sort((a, b) => (a.page || 0) - (b.page || 0)).filter(s => { if (seen.has(s.url)) return false; seen.add(s.url); return true; });
@@ -1375,8 +1377,9 @@ document.addEventListener('click', async (e) => {
       case 'upload': uploadModal(id); break;
       case 'shots': viewer(gameScreens(S.game), Number(el.dataset.i), { single: true }); break;
       case 'more-desc': { const d = $('#descText'); d.classList.toggle('clamp'); el.textContent = d.classList.contains('clamp') ? 'Read more' : 'Show less'; break; }
-      case 'psxdc-refresh': { const r = await api('POST', `api/editions/${id}/psxdc`); toast('Looking it up on PlayStation DataCenter…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { const res = j.result || {}; toast(res.found ? `Found ${res.title}${res.images ? ` · ${res.images} images` : ''}` : (res.reason || 'Not found')); if (S.route.v === 'game') { if (res.gameId && res.gameId !== S.game.id) go('game', { id: res.gameId }); else render(); } refreshChrome(); } else if (j.status === 'failed') toast(j.message); }); break; }
+      case 'psxdc-refresh': { const r = await api('POST', `api/editions/${id}/psxdc`); toast('Looking it up on PlayStation DataCenter…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { const res = j.result || {}; toast(res.found ? (res.title ? `Found ${res.title}${res.images ? ` · ${res.images} images` : ''}` : 'Cover found on the web') : (res.reason || 'Not found')); if (S.route.v === 'game') { if (res.gameId && res.gameId !== S.game.id) go('game', { id: res.gameId }); else render(); } refreshChrome(); } else if (j.status === 'failed') toast(j.message); }); break; }
       case 'add-release': { const r = await api('POST', `api/games/${S.game.id}/editions`, { label: 'Original', region: el.dataset.region || null, serial: el.dataset.serial, owned: 0 }); toast('Added as wanted'); S.edition[S.game.id] = r.id; render(); break; }
+      case 'covers-missing': { const r = await api('POST', 'api/covers/missing'); toast('Looking for covers…'); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(j.result.found ? `${j.result.found} cover${j.result.found === 1 ? '' : 's'} found` : 'No new covers found'); else if (j.status === 'failed') toast(j.message); refreshChrome(); if (['settings', 'library', 'overview'].includes(S.route.v)) render(); }); break; }
       case 'psxdc-auto': await api('POST', 'api/psxdc/settings', { auto: el.dataset.on === '1' }); render(); break;
       case 'psxdc-index': { const r = await api('POST', 'api/psxdc/index'); toast('Reading the PlayStation DataCenter lists…'); watchJob(r.jobId, (j) => { toast(j.status === 'done' ? `${j.result?.entries?.toLocaleString('en-GB')} games listed` : j.message); if (S.route.v === 'settings') render(); }); break; }
       case 'psxdc-all': { const r = await api('POST', 'api/psxdc/lookup-all'); toast('Looking up all games…'); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(`${j.result.found} found, ${j.result.images} images added`); else if (j.status === 'failed') toast(j.message); refreshChrome(); if (S.route.v === 'settings') render(); }); break; }

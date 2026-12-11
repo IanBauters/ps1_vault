@@ -14,6 +14,7 @@ const scans = require('./lib/scans');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
+const covers = require('./lib/covers');
 const consoleLib = require('./lib/console');
 const printables = require('./lib/printables');
 
@@ -64,7 +65,19 @@ function queueLookup(editionId, force = false) {
   if (!e) return null;
   return jobs.enqueue('psxdc', `PlayStation DataCenter: ${e.title} (${[e.region, e.label].filter(Boolean).join(' · ')})`, { editionId, force });
 }
-jobs.register('psxdc', ({ editionId, force }, ctx) => psxdc.lookupEdition(editionId, ctx, { force }));
+jobs.register('psxdc', async ({ editionId, force }, ctx) => {
+  const r = await psxdc.lookupEdition(editionId, ctx, { force });
+  // no front cover from PlayStation DataCenter (or no serial): look for box art on the web
+  const ed = store.get('SELECT id FROM editions WHERE id = ?', editionId);
+  if (ed) {
+    ctx.progress(0.95, 'Looking for a cover');
+    const c = await covers.findFront(editionId, { force }).catch((e) => ({ found: false, reason: e.message }));
+    if (c.found) r.images = (r.images || 0) + 1;
+    if (!r.found && c.found) return { ...r, found: true, title: null, cover: true, gameId: c.gameId };
+  }
+  return r;
+});
+jobs.register('covers-missing', (args, ctx) => covers.findMissing(ctx, args || {}));
 jobs.register('psxdc-index', (_, ctx) => psxdc.refreshIndex(ctx).then((n) => ({ entries: n })));
 jobs.register('psxdc-all', async ({ force }, ctx) => {
   const eds = store.all(`SELECT DISTINCT e.id FROM editions e LEFT JOIN edition_discs x ON x.edition_id = e.id LEFT JOIN dumps d ON d.id = x.dump_id
@@ -129,7 +142,7 @@ app.get('/api/stats', (req, res) => {
 // ---------- library ----------
 function coverFor(editionIds) {
   if (!editionIds.length) return null;
-  const s = store.get(`SELECT edition_id, file FROM scans WHERE kind = 'front' AND edition_id IN (${editionIds.map(() => '?').join(',')}) ORDER BY source = 'psxdc', edition_id, id LIMIT 1`, ...editionIds);
+  const s = store.get(`SELECT edition_id, file FROM scans WHERE kind = 'front' AND edition_id IN (${editionIds.map(() => '?').join(',')}) ORDER BY CASE source WHEN 'own' THEN 0 WHEN 'psxdc' THEN 1 ELSE 2 END, edition_id, id LIMIT 1`, ...editionIds);
   return s ? `/media/scans/${s.edition_id}/${s.file.replace(/(\.\w+)$/, '_t$1')}` : null;
 }
 
@@ -262,7 +275,7 @@ app.post('/api/games/:id/editions', (req, res) => {
   const b = req.body || {};
   const { lastInsertRowid } = store.run('INSERT INTO editions(game_id, label, region, serial, languages, owned) VALUES(?, ?, ?, ?, ?, ?)', id(req), b.label || 'Platinum', b.region || 'PAL', b.serial || null, b.languages || null, b.owned === 0 || b.owned === false ? 0 : 1);
   const newId = Number(lastInsertRowid);
-  if (b.serial && psxdc.info().auto) queueLookup(newId);
+  if (psxdc.info().auto) queueLookup(newId);
   res.json({ id: newId });
 });
 app.patch('/api/editions/:id', (req, res) => {
@@ -460,6 +473,7 @@ app.get('/api/settings', (req, res) => {
     loader: settings.loaderStatus(),
     apiToken: auth.apiToken(),
     psxdc: psxdc.info(),
+    covers: covers.info(),
   });
 });
 app.post('/api/settings/redump/fetch', (req, res) => res.json({ jobId: jobs.enqueue('redump-fetch', 'Update the Redump list') }));
@@ -493,6 +507,7 @@ app.post('/api/psxdc/settings', (req, res) => {
   if (typeof req.body?.auto === 'boolean') store.setting('psxdc_auto', req.body.auto ? '1' : '0');
   res.json(psxdc.info());
 });
+app.post('/api/covers/missing', (req, res) => res.json({ jobId: jobs.enqueue('covers-missing', 'Find covers for games without one', { force: true }) }));
 app.get('/api/psxdc/search', (req, res) => res.json(psxdc.search(req.query.q)));
 app.post('/api/settings/verify', (req, res) => res.json({ jobId: jobs.enqueue('verify', 'Check all discs') }));
 
@@ -637,4 +652,10 @@ app.use((err, req, res, _next) => {
 app.listen(config.port, () => {
   console.log(`[vault] v${VERSION} on :${config.port}  data=${config.dataDir}  inbox=${config.inboxDir}`);
   if (!auth.required()) console.log('[vault] VAULT_PASSWORD is not set — anyone on your network can open the vault.');
+  // games without a front cover get one from the web, a minute after start and then once a day
+  const missingCovers = () => {
+    if (psxdc.info().auto && covers.info().missing) jobs.enqueue('covers-missing', 'Find covers for games without one', {});
+  };
+  setTimeout(missingCovers, 60 * 1000).unref();
+  setInterval(missingCovers, 24 * 3600 * 1000).unref();
 });

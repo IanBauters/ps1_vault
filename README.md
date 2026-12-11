@@ -38,6 +38,10 @@ After every import (and when you type a serial), the vault looks the edition up 
 
 The vault reads the site's three game lists once a week and then one page per game, one request at a time with a pause in between, and keeps a copy of everything. Turn automatic lookups off, or look up everything at once, in **Settings → PlayStation DataCenter**.
 
+### Covers for every game
+
+A game with no front cover (no scan of your own, nothing on PlayStation DataCenter, or no serial) gets box art from the [libretro thumbnails](https://github.com/libretro-thumbnails/Sony_-_PlayStation) project, matched on the disc's Redump name or the game's title and region. Those covers are marked **Web**; your own scan replaces them. The vault checks for missing covers a minute after it starts and then once a day, or use **Find missing covers** in Settings.
+
 ## First steps
 
 1. **Settings → Redump list → Update from redump.org** (or upload the PSX DAT yourself).

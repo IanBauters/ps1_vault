@@ -26,6 +26,10 @@ chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript 
 
 Game information, covers and screenshots are fetched at runtime from [psxdatacenter.com](https://psxdatacenter.com) and stored only on your own NAS. The site states its content may be reused as long as the source is mentioned; the vault shows "PlayStation DataCenter" next to everything it fetched. Covers and screenshots remain the property of their owners.
 
+## Box art
+
+Covers for games without one are fetched at runtime from [libretro-thumbnails](https://github.com/libretro-thumbnails/Sony_-_PlayStation) and stored only on your own NAS. Box art remains the property of its owners.
+
 ## Disc console image
 
 The SD card image is Raspberry Pi OS Lite with these added: [RetroArch](https://github.com/libretro/RetroArch) (GPL-3.0, from the Raspberry Pi OS/Debian packages), the [PCSX ReARMed](https://github.com/libretro/pcsx_rearmed) libretro core (GPL-2.0, libretro buildbot), [retroarch-joypad-autoconfig](https://github.com/libretro/retroarch-joypad-autoconfig) controller profiles, cage (MIT), Node.js and sharp (Apache-2.0). No BIOS is included: add your own on the vault's Console page.

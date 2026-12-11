@@ -108,9 +108,10 @@ async function addImage(editionId, srcPath, kind, page = null, { source = 'own',
   fs.writeFileSync(path.join(dir, file), display);
   await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${id}_t${ext}`));
   store.run('UPDATE scans SET file = ? WHERE id = ?', file, id);
-  // Your own scan replaces the PlayStation DataCenter one of the same kind.
-  if (source === 'own' && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
-    for (const s of store.all("SELECT id, page FROM scans WHERE edition_id = ? AND kind = ? AND source = 'psxdc'", editionId, kind)) {
+  // Your own scan replaces fetched ones of the same kind, and a PlayStation DataCenter cover replaces a web one.
+  const lower = source === 'own' ? ['psxdc', 'web'] : source === 'psxdc' ? ['web'] : [];
+  if (lower.length && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
+    for (const s of store.all(`SELECT id, page FROM scans WHERE edition_id = ? AND kind = ? AND source IN (${lower.map(() => '?').join(',')})`, editionId, kind, ...lower)) {
       if (kind !== 'disc' || !page || !s.page || s.page === page) deleteScan(s.id);
     }
   }
