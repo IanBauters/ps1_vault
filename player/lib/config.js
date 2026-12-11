@@ -138,6 +138,15 @@ async function wifiSaved() {
 }
 
 async function applyWifi(ssid, password, country) {
+  // NetworkManager may still be starting this early in the boot
+  for (let i = 0; i < 30; i++) {
+    try {
+      await run('nmcli', ['general', 'status']);
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
   try {
     await run('raspi-config', ['nonint', 'do_wifi_country', country]);
   } catch {
@@ -148,7 +157,8 @@ async function applyWifi(ssid, password, country) {
   const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', '*', 'ssid', ssid, 'connection.autoconnect', 'yes'];
   if (password) args.push('wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password);
   await run('nmcli', args);
-  await run('nmcli', ['connection', 'up', 'ps1console-wifi']).catch(() => {});
+  console.log(`[console] Wi-Fi "${ssid}" saved`);
+  await run('nmcli', ['connection', 'up', 'ps1console-wifi']).catch((e) => console.warn('[console] Wi-Fi not up yet:', (e.stderr || e.message).trim()));
   return { ok: true };
 }
 

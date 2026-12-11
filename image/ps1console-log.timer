@@ -1,0 +1,9 @@
+[Unit]
+Description=Write the PS1 console log to the boot partition now and then
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

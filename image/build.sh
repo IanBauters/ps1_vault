@@ -71,13 +71,16 @@ mkdir -p ac && tar -xzf autoconfig.tgz -C ac
 cp -r ac/*/udev root/opt/ps1console/retroarch/autoconfig
 install -m 0644 "$HERE/ps1console.service" root/etc/systemd/system/ps1console.service
 install -m 0644 "$HERE/asound.conf" root/etc/asound.conf
+install -m 0755 "$HERE/bootlog.sh" root/opt/ps1console/bootlog.sh
+install -m 0644 "$HERE/ps1console-log.service" root/etc/systemd/system/ps1console-log.service
+install -m 0644 "$HERE/ps1console-log.timer" root/etc/systemd/system/ps1console-log.timer
 echo "::endgroup::"
 
 echo "::group::System settings"
 chroot root /bin/bash -euxc '
-  systemctl enable ps1console.service
+  systemctl enable ps1console.service ps1console-log.timer
   # the TV shows the console, not a login prompt
-  # mask, not disable: Debian starts tty1's login prompt through getty.target, which disable does not stop
+  # mask, not disable: getty.target starts the tty1 login prompt even when it is disabled
   systemctl mask getty@tty1.service autovt@tty1.service
   systemctl disable hciuart.service 2>/dev/null || true
   # no first-boot "create a user" wizard on the TV
