@@ -77,7 +77,8 @@ echo "::group::System settings"
 chroot root /bin/bash -euxc '
   systemctl enable ps1console.service
   # the TV shows the console, not a login prompt
-  systemctl disable getty@tty1.service || true
+  # mask, not disable: Debian starts tty1's login prompt through getty.target, which disable does not stop
+  systemctl mask getty@tty1.service autovt@tty1.service
   systemctl disable hciuart.service 2>/dev/null || true
   # no first-boot "create a user" wizard on the TV
   if command -v cancel-rename >/dev/null; then cancel-rename pi || true; fi

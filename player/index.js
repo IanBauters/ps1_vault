@@ -28,6 +28,15 @@ function lanAddress() {
 }
 
 async function main() {
+  // the TV belongs to the console: make sure no login prompt is drawn over it (fixes consoles set up from an older image)
+  if (process.getuid?.() === 0) {
+    await new Promise((r) => spawn('systemctl', ['mask', '--now', 'getty@tty1.service', 'autovt@tty1.service']).on('exit', r).on('error', r));
+    try {
+      fs.writeFileSync('/dev/tty1', '\x1b[2J\x1b[?25l');
+    } catch {
+      /* no console */
+    }
+  }
   const cfg = new Config();
   const boot = await cfg.applyBootFile().catch((e) => ({ error: e.message }));
   console.log(`[console] PS1 Vault console ${VERSION}`, boot);

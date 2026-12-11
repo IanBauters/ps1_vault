@@ -13,11 +13,6 @@ Environment=NODE_ENV=production
 Environment=XDG_RUNTIME_DIR=/run/ps1console
 RuntimeDirectory=ps1console
 RuntimeDirectoryMode=0700
-# the console owns the TV
-StandardInput=tty-force
-TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
 StandardOutput=journal
 StandardError=journal
 
