@@ -134,7 +134,7 @@ async function applyWifi(ssid, password, country) {
   }
   await run('nmcli', ['radio', 'wifi', 'on']).catch(() => {});
   await run('nmcli', ['connection', 'delete', 'ps1console-wifi']).catch(() => {});
-  const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', 'wlan0', 'ssid', ssid, 'connection.autoconnect', 'yes'];
+  const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', '*', 'ssid', ssid, 'connection.autoconnect', 'yes'];
   if (password) args.push('wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password);
   await run('nmcli', args);
   await run('nmcli', ['connection', 'up', 'ps1console-wifi']).catch(() => {});
