@@ -71,7 +71,7 @@ mkdir -p ac && tar -xzf autoconfig.tgz -C ac
 cp -r ac/*/udev root/opt/ps1console/retroarch/autoconfig
 install -m 0644 "$HERE/ps1console.service" root/etc/systemd/system/ps1console.service
 install -m 0644 "$HERE/asound.conf" root/etc/asound.conf
-install -m 0755 "$HERE/bootlog.sh" root/opt/ps1console/bootlog.sh
+chmod 0755 root/opt/ps1console/bootlog.sh
 install -m 0644 "$HERE/ps1console-log.service" root/etc/systemd/system/ps1console-log.service
 install -m 0644 "$HERE/ps1console-log.timer" root/etc/systemd/system/ps1console-log.timer
 echo "::endgroup::"

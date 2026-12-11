@@ -8,6 +8,21 @@ const { EventEmitter } = require('events');
 
 const CMD_PORT = 55355;
 
+/** The TV's sound card, as ALSA names it (vc4hdmi on a Pi 3, vc4hdmi0 on a Pi 4 and 5). */
+function hdmiDevice(cards = null) {
+  let text = cards;
+  if (text == null) {
+    try {
+      text = fs.readFileSync('/proc/asound/cards', 'utf8');
+    } catch {
+      return 'default';
+    }
+  }
+  const ids = [...text.matchAll(/^\s*\d+\s+\[(\S+)\s*\]/gm)].map((m) => m[1]);
+  const hdmi = ids.find((id) => /^vc4hdmi0?$/i.test(id)) || ids.find((id) => /hdmi/i.test(id));
+  return hdmi ? `hdmi:CARD=${hdmi},DEV=0` : 'default';
+}
+
 /** RetroArch settings for a kiosk: no menu, saves where we say, quits when asked over the network. */
 function baseConfig({ systemDir, assetsDir }) {
   const lines = {
@@ -17,6 +32,9 @@ function baseConfig({ systemDir, assetsDir }) {
     video_scale_integer: 'false',
     video_aspect_ratio_auto: 'true',
     audio_enable: 'true',
+    // plain ALSA straight to the TV's HDMI: there is no PulseAudio or PipeWire on the console
+    audio_driver: 'alsathread',
+    audio_device: hdmiDevice(),
     audio_latency: '64',
     audio_sync: 'true',
     menu_driver: 'rgui',
@@ -144,6 +162,11 @@ class Emulator extends EventEmitter {
       p.on('exit', (code, signal) => {
         if (this.proc === p) this.proc = null;
         this.lastLog = log.join('');
+        try {
+          fs.writeFileSync(path.join(this.configDir, 'last-run.log'), `${cmd} ${args.join(' ')}\nexit ${code} ${signal || ''}\n\n${this.lastLog}`);
+        } catch {
+          /* not important */
+        }
         if (!settled) {
           settled = true;
           return resolve(false);
@@ -183,4 +206,4 @@ class Emulator extends EventEmitter {
   }
 }
 
-module.exports = { Emulator, baseConfig, sendCommand, CMD_PORT };
+module.exports = { Emulator, baseConfig, sendCommand, hdmiDevice, CMD_PORT };

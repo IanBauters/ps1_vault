@@ -3,4 +3,4 @@ Description=Write the PS1 console log to the boot partition
 
 [Service]
 Type=oneshot
-ExecStart=/opt/ps1console/bootlog.sh
+ExecStart=/bin/bash /opt/ps1console/bootlog.sh
