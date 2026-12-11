@@ -228,7 +228,7 @@ test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () 
   assert.match(fs.readFileSync(bootFile, 'utf8'), /vault_key=/);
   fs.writeFileSync(bootFile, fs.readFileSync(bootFile, 'utf8').replace('vault_url=', 'vault_url=192.168.1.20:8095').replace('vault_key=', 'vault_key=abc').replace('wifi_name=', 'wifi_name=Home').replace('wifi_password=', 'wifi_password=secret1234'));
   let got;
-  const r = await c.applyBootFile([bootFile], { wifi: async (...a) => ((got = a), { ok: true }) });
+  const r = await c.applyBootFile([bootFile], { wifi: async (...a) => ((got = a), { ok: true }), hasWifi: async () => false });
   assert.deepEqual(got, ['Home', 'secret1234', 'BE']);
   assert.equal(c.get('vault_url'), 'http://192.168.1.20:8095');
   assert.equal(c.get('console_name'), 'Living room');
@@ -236,6 +236,10 @@ test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () 
   assert.ok(r.applied.includes('vault_key'));
   assert.doesNotMatch(fs.readFileSync(bootFile, 'utf8'), /secret1234/);
   assert.equal(new Config(dir).get('vault_key'), 'abc');
+  // next start: the password is gone, so the saved Wi-Fi is left alone
+  got = null;
+  await c.applyBootFile([bootFile], { wifi: async (...a) => ((got = a), { ok: true }), hasWifi: async () => true });
+  assert.equal(got, null);
 });
 
 test('screens render', async () => {

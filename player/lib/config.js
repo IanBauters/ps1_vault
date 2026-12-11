@@ -91,7 +91,7 @@ class Config {
   }
 
   /** Read ps1console.txt from the boot partition, apply Wi-Fi, and remember the rest. */
-  async applyBootFile(files = BOOT_FILES, { wifi = applyWifi } = {}) {
+  async applyBootFile(files = BOOT_FILES, { wifi = applyWifi, hasWifi = wifiSaved } = {}) {
     const f = files.find((x) => fs.existsSync(x));
     if (!f) {
       const dir = files.map(path.dirname).find((d) => fs.existsSync(d));
@@ -112,7 +112,9 @@ class Config {
     if (changes.reader && !['uart', 'i2c'].includes(changes.reader)) delete changes.reader;
     this.set(changes);
     let wifiResult = null;
-    if (v.wifi_name) {
+    // the password is wiped from the file after the first use, so only (re)apply Wi-Fi when there's
+    // a password to use, or for an open network that isn't set up yet
+    if (v.wifi_name && (v.wifi_password || !(await hasWifi()))) {
       wifiResult = await wifi(v.wifi_name, v.wifi_password || '', v.wifi_country || 'BE').catch((e) => ({ ok: false, error: e.message }));
       if (wifiResult.ok && v.wifi_password) {
         try {
@@ -123,6 +125,15 @@ class Config {
       }
     }
     return { found: true, file: f, applied: Object.keys(changes), wifi: wifiResult };
+  }
+}
+
+async function wifiSaved() {
+  try {
+    const { stdout } = await run('nmcli', ['-t', '-f', 'NAME', 'connection', 'show']);
+    return stdout.split('\n').includes('ps1console-wifi');
+  } catch {
+    return false;
   }
 }
 
