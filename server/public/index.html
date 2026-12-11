@@ -910,9 +910,9 @@ const Views = {
           <li>Put the disc on the console: it shows up as a new tag, ready to link.</li>
         </ol></div>
       <div class="panel"><div class="panel-h"><h3>PS1 BIOS</h3><button class="btn ghost sm" data-act="bios-upload">${ic('upload')} Add</button></div>
-        <p>Games run without one, but a dump of your own PS1's BIOS gives the best compatibility. The console downloads it from here.</p>
+        <p>Games run without one, but a dump of your own PS1's BIOS gives the best compatibility. Add .bin files, or the zips they came in. The console downloads them from here.</p>
         ${o.bios.length ? `<p class="hint" style="margin-top:-4px">For each game the console uses the newest BIOS from the game's region.</p>` + o.bios.map(b => `<div class="compat"><div><b class="mono">${esc(b.name)}</b><span>${esc([b.version ? `Version ${b.version}` : null, b.region, b.known].filter(Boolean).join(' · ') || 'Version unknown, may still work')}</span></div><button class="ibtn" data-act="del-bios" data-name="${esc(b.name)}" aria-label="Delete" title="Delete">${ic('trash')}</button></div>`).join('') : '<span class="pill grey">None added</span>'}
-        <input type="file" id="biosIn" multiple hidden></div>
+        <input type="file" id="biosIn" multiple accept=".bin,.zip,.7z" hidden></div>
       <div class="panel"><div class="panel-h"><h3>Console key</h3></div>
         <p>Put this address and key in <span class="mono">ps1console.txt</span> on the SD card, or on the console's own setup page.</p>
         <dl class="kv" style="margin:0 0 8px"><dt>Address</dt><dd class="mono">${esc(location.origin)}</dd></dl>

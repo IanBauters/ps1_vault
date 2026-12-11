@@ -611,11 +611,32 @@ app.post('/api/console/bios', upload.array('files', 100), send((req) => {
   try {
     const saved = [];
     const skipped = [];
-    for (const f of req.files || []) {
+    const tryOne = (file, name) => {
       try {
-        saved.push(consoleLib.saveBios(f.path, f.originalname));
+        saved.push(consoleLib.saveBios(file, name));
       } catch (e) {
-        skipped.push({ name: f.originalname, error: e.message });
+        skipped.push({ name, error: e.message });
+      }
+    };
+    for (const f of req.files || []) {
+      // zips and 7z archives are opened here, so you don't have to unpack them first
+      const head = fs.readFileSync(f.path).subarray(0, 6);
+      const archive = head.subarray(0, 4).equals(Buffer.from('PK\x03\x04', 'latin1')) || head.equals(Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]));
+      if (!archive) {
+        tryOne(f.path, f.originalname);
+        continue;
+      }
+      const dir = fs.mkdtempSync(path.join(config.tmpDir, 'bios-'));
+      try {
+        require('child_process').execFileSync('7z', ['x', '-y', `-o${dir}`, f.path], { stdio: 'ignore' });
+        const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+        const inside = walk(dir).filter((x) => !path.basename(x).startsWith('.') && !x.includes('__MACOSX'));
+        if (!inside.length) skipped.push({ name: f.originalname, error: 'The archive is empty' });
+        for (const x of inside) tryOne(x, path.basename(x));
+      } catch {
+        skipped.push({ name: f.originalname, error: 'Could not open this archive' });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
       }
     }
     if (!saved.length && skipped.length) throw Object.assign(new Error(skipped[0].error), { status: 400 });

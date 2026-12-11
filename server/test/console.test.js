@@ -145,6 +145,17 @@ test('BIOS upload checks the size', async () => {
   fd2.append('files', new Blob([Buffer.alloc(1000)]), 'notabios.bin');
   const bad = await api('POST', '/api/console/bios', fd2, true);
   assert.equal(bad.status, 400);
+  // a zip with a BIOS (and a note) inside
+  const zdir = fs.mkdtempSync(path.join(os.tmpdir(), 'bz-'));
+  fs.writeFileSync(path.join(zdir, 'Sony PlayStation SCPH-1002 BIOS v2.0 (1995-05-10)(Sony)(EU).bin'), Buffer.alloc(512 * 1024, 9));
+  fs.writeFileSync(path.join(zdir, 'readme.txt'), 'hi');
+  require('child_process').execFileSync('7z', ['a', path.join(zdir, 'b.zip'), path.join(zdir, '*.bin'), path.join(zdir, 'readme.txt')], { stdio: 'ignore' });
+  const fd3 = new FormData();
+  fd3.append('files', new Blob([fs.readFileSync(path.join(zdir, 'b.zip'))]), 'bios.zip');
+  const z = await api('POST', '/api/console/bios', fd3, true);
+  assert.equal(z.body.saved.length, 1);
+  assert.equal(z.body.skipped.length, 1);
+  await api('DELETE', '/api/console/bios/' + encodeURIComponent(z.body.saved[0].name));
   const hb = await api('POST', '/api/console/heartbeat', { device: 'tv', version: '0.1.0', status: { state: 'idle' } });
   assert.deepEqual(hb.body.bios, ['scph5502.bin']);
   assert.equal(hb.body.players.length, 2);
