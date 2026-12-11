@@ -51,7 +51,7 @@ echo "::group::Install packages"
 chroot root /bin/bash -euxc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends retroarch nodejs i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
+  apt-get install -y --no-install-recommends retroarch nodejs dnsmasq-base i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
   apt-get clean
   rm -rf /var/lib/apt/lists/*
 '
@@ -102,8 +102,10 @@ dtparam=i2c_arm=on
 disable_splash=1
 EOF
 CMD=root/boot/firmware/cmdline.txt
-sed -i -e 's/console=serial0,[0-9]* //' -e 's/ quiet//g' "$CMD"
-sed -i -e 's/$/ quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0/' "$CMD"
+# boot messages go to another screen, so the TV stays black until the console's own picture
+node -e "const s=require('$REPO/player/lib/system'); const fs=require('fs'); const n=s.quietCmdline(fs.readFileSync('$CMD','utf8')); if(n) fs.writeFileSync('$CMD', n+'\\n')"
+node -e "process.stdout.write(require('$REPO/player/lib/system').SPLASH_UNIT)" > root/etc/systemd/system/ps1console-splash.service
+chroot root systemctl enable ps1console-splash.service
 node -e "process.stdout.write(require('$REPO/player/lib/config').TEMPLATE)" > root/boot/firmware/ps1console.txt
 echo "$VERSION" > root/opt/ps1console/IMAGE_VERSION
 echo "::endgroup::"

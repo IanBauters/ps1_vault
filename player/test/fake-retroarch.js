@@ -13,7 +13,7 @@ const name = path.basename(content).replace(/\.\w+$/, '');
 const card = path.join(launch.savefile_directory, name + '.srm');
 const state = path.join(launch.savestate_directory, name + '.state.auto');
 const loadedCard = fs.existsSync(card) ? fs.readFileSync(card) : null;
-fs.appendFileSync(process.env.FAKE_RA_LOG, JSON.stringify({ content, m3u: fs.readFileSync(content, 'utf8'), loadedCard: loadedCard && loadedCard[0], bios: fs.readdirSync(base.system_directory) }) + '\n');
+fs.appendFileSync(process.env.FAKE_RA_LOG, JSON.stringify({ content, m3u: fs.readFileSync(content, 'utf8'), loadedCard: loadedCard && loadedCard[0], bios: fs.readdirSync(base.system_directory), biosMd5: fs.existsSync(path.join(base.system_directory, 'scph1001.bin')) ? require('crypto').createHash('md5').update(fs.readFileSync(path.join(base.system_directory, 'scph1001.bin'))).digest('hex') : null }) + '\n');
 const sock = dgram.createSocket('udp4');
 sock.bind(Number(base.network_cmd_port), '127.0.0.1');
 const quit = () => {

@@ -126,8 +126,18 @@ test('the whole console: tokens, discs, saves, time limits', async () => {
   const fd = new FormData();
   fd.append('files', new Blob([Buffer.alloc(512 * 1024, 3)]), 'scph5502.bin');
   await fetch(base + '/api/console/bios', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd });
+  // an American one too: the European one should be used for this European game
+  const us = Buffer.alloc(512 * 1024, 4);
+  us.write('System ROM Version 4.5 05/25/00 A', 0x7ff32, 'latin1');
+  const fd2 = new FormData();
+  fd2.append('files', new Blob([us]), 'scph101.bin');
+  fd2.append('files', new Blob([us]), 'copy-of-scph101.bin');
+  const up = await (await fetch(base + '/api/console/bios', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd2 })).json();
+  assert.equal(up.saved[0].region, 'America');
+  assert.equal(up.saved[0].version, '4.5');
+  assert.equal(up.saved[1].duplicate, true);
   await player.heartbeat();
-  assert.deepEqual(fs.readdirSync(paths.system).filter((f) => f.endsWith('.bin')), ['scph5502.bin']);
+  assert.deepEqual(fs.readdirSync(path.join(paths.system, 'bios')).sort(), ['scph101.bin', 'scph5502.bin']);
   assert.equal(player.who, null);
 
   // a disc nobody knows yet
@@ -155,7 +165,8 @@ test('the whole console: tokens, discs, saves, time limits', async () => {
   const run1 = JSON.parse(fs.readFileSync(raLog, 'utf8').trim().split('\n').pop());
   assert.match(run1.m3u, /^d\d+\.chd\n$/);
   assert.equal(run1.loadedCard, null);
-  assert.ok(run1.bios.includes('scph5502.bin'));
+  assert.ok(run1.bios.includes('scph1001.bin'));
+  assert.equal(run1.biosMd5, require('crypto').createHash('md5').update(Buffer.alloc(512 * 1024, 3)).digest('hex'));
   const hb = await api('GET', '/api/console/overview');
   assert.equal(hb.devices[0].status.state, 'playing');
   assert.equal(hb.devices[0].status.player.name, 'Dad');
@@ -245,8 +256,8 @@ test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () 
 test('screens render', async () => {
   const { renderPng, wrap } = require('../lib/screen');
   assert.deepEqual(wrap('Walt Disney World Quest: Magical Racing Tour', 30), ['Walt Disney World Quest:', 'Magical Racing Tour']);
-  for (const kind of ['idle', 'hello', 'loading', 'timesup', 'who', 'unknown', 'error', 'setup', 'stopped', 'notready']) {
-    const png = await renderPng({ kind, player: { name: 'Kid', colour: '#ec4899', remaining: 600 }, title: 'Tarzan', progress: 0.4, uid: '04AA', message: 'x' }, 640, 360);
+  for (const kind of ['idle', 'hello', 'loading', 'timesup', 'who', 'unknown', 'error', 'setup', 'stopped', 'notready', 'wifi', 'boot']) {
+    const png = await renderPng({ kind, player: { name: 'Kid', colour: '#ec4899', remaining: 600 }, title: 'Tarzan', progress: 0.4, uid: '04AA', message: 'x', ssid: 'PS1 Console Setup', password: '12345678', qr: 'WIFI:T:WPA;S:PS1 Console Setup;P:12345678;;' }, 640, 360);
     assert.ok(png.length > 1000, kind);
   }
 });
@@ -267,4 +278,18 @@ test('the vault hands out the console software', async () => {
   assert.equal(newer('0.2.0', '0.1.9'), true);
   assert.equal(newer('0.1.0', '0.1.0'), false);
   assert.equal(newer('0.1.0', '0.2.0'), false);
+});
+
+test('quiet boot line, Wi-Fi list parsing, QR codes', () => {
+  const { quietCmdline } = require('../lib/system');
+  const once = quietCmdline('console=serial0,115200 console=tty1 root=PARTUUID=1-02 rootwait quiet');
+  assert.match(once, /console=tty3/);
+  assert.doesNotMatch(once, /console=tty1|serial0/);
+  assert.equal(quietCmdline(once), null);
+  assert.equal(quietCmdline('something odd'), null);
+  const { splitTerse } = require('../lib/network');
+  assert.deepEqual(splitTerse('My\\:Net:72:WPA2'), ['My:Net', '72', 'WPA2']);
+  const { wifiCode, qrSvg } = require('../lib/qr');
+  assert.equal(wifiCode('A;B', '1234'), 'WIFI:T:WPA;S:A\\;B;P:1234;;');
+  assert.match(qrSvg('hello', 100), /^<svg/);
 });

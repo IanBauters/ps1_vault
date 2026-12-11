@@ -15,6 +15,7 @@ const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
 const covers = require('./lib/covers');
+const sbi = require('./lib/sbi');
 const consoleLib = require('./lib/console');
 const printables = require('./lib/printables');
 
@@ -36,6 +37,7 @@ const id = (req) => Number(req.params.id);
 jobs.register('import', async ({ src, inboxName, editionId, cleanup }, ctx) => {
   try {
     const rep = await importer.importSource(src, ctx, { editionId });
+    rep.sbiAdded = sbi.attachAll(); // LibCrypt discs get their SBI from the set
     if (inboxName && rep.skipped.length === 0) importer.archiveInboxItem(inboxName);
     if (rep.editionId && psxdc.info().auto) queueLookup(rep.editionId);
     return rep;
@@ -94,8 +96,20 @@ jobs.register('psxdc-all', async ({ force }, ctx) => {
   }
   return out;
 });
-jobs.register('redump-fetch', (_, ctx) => settings.fetchRedump(ctx));
-jobs.register('redump-file', ({ file }, ctx) => settings.loadRedump(file, ctx).finally(() => fs.rmSync(file, { force: true })));
+jobs.register('redump-fetch', async (_, ctx) => {
+  const r = await settings.fetchRedump(ctx);
+  r.sbiAdded = sbi.attachAll();
+  // the SBI set for LibCrypt discs comes from the same place
+  try {
+    r.sbi = await sbi.fetchPack({ progress: (p, m) => ctx.progress(0.9 + p / 10, m) });
+  } catch (e) {
+    r.sbiError = e.message;
+  }
+  return r;
+});
+jobs.register('sbi-fetch', (_, ctx) => sbi.fetchPack(ctx));
+jobs.register('sbi-file', ({ file }, ctx) => sbi.loadPack(file).then((files) => ({ files, attached: sbi.attachAll() })).finally(() => fs.rmSync(file, { force: true })));
+jobs.register('redump-file', ({ file }, ctx) => settings.loadRedump(file, ctx).then((r) => ({ ...r, sbiAdded: sbi.attachAll() })).finally(() => fs.rmSync(file, { force: true })));
 
 // ---------- auth ----------
 const VERSION = require('./package.json').version;
@@ -193,6 +207,7 @@ function psxdcFor(e, discRows) {
 function editionDetail(e) {
   const discRows = store.all('SELECT ed.disc_no, d.* FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no', e.id);
   const scanRows = store.all('SELECT * FROM scans WHERE edition_id = ? ORDER BY page, id', e.id);
+  const sbiSet = sbi.list();
   const sharedWith = (dumpId) => store.all('SELECT e.id, e.label FROM edition_discs x JOIN editions e ON e.id = x.edition_id WHERE x.dump_id = ? AND x.edition_id != ?', dumpId, e.id);
   const chdReady = discRows.length > 0 && discRows.every((d) => fs.existsSync(path.join(config.cacheDir, 'chd', `${d.id}.chd`)));
   const pbpReady = fs.existsSync(path.join(config.cacheDir, 'pbp')) && fs.readdirSync(path.join(config.cacheDir, 'pbp')).some((f) => f.startsWith(`ed${e.id}-`) && f.endsWith('.pbp') && f.includes(`-${discRows.map((d) => d.id).join('-')}-`));
@@ -206,6 +221,7 @@ function editionDetail(e) {
       serial: d.serial,
       size: d.total_size,
       sbi: !!d.sbi_file,
+      libcrypt: !!d.sbi_file || sbi.needsSbi(d.redump_name, sbiSet),
       tracks: store.all('SELECT number, type, file, size, crc32, md5, sha1, matched FROM tracks WHERE dump_id = ? ORDER BY number', d.id),
       sharedWith: sharedWith(d.id),
     })),
@@ -254,13 +270,9 @@ app.patch('/api/games/:id', (req, res) => {
   if (req.body?.title) store.run('UPDATE games SET title_locked = 1 WHERE id = ?', id(req));
   res.json({ ok: true });
 });
-app.delete('/api/games/:id', (req, res) => {
-  const hasDiscs = store.get('SELECT COUNT(*) n FROM edition_discs x JOIN editions e ON e.id = x.edition_id WHERE e.game_id = ?', id(req)).n;
-  if (hasDiscs) return res.status(400).json({ error: 'This game has ripped discs. Move or remove those editions first.' });
-  for (const e of store.all('SELECT id FROM editions WHERE game_id = ?', id(req))) fs.rmSync(path.join(config.scansDir, String(e.id)), { recursive: true, force: true });
-  store.run('DELETE FROM games WHERE id = ?', id(req));
-  res.json({ ok: true });
-});
+const removal = require('./lib/removal');
+app.get('/api/games/:id/impact', (req, res) => res.json(removal.gameImpact(id(req))));
+app.delete('/api/games/:id', (req, res) => res.json({ ok: true, ...removal.deleteGame(id(req)) }));
 app.post('/api/games/:id/merge', (req, res) => {
   const into = Number(req.body?.into);
   if (!into || into === id(req) || !store.get('SELECT 1 x FROM games WHERE id = ?', into)) return res.status(400).json({ error: 'Pick another game to merge into' });
@@ -284,16 +296,8 @@ app.patch('/api/editions/:id', (req, res) => {
   if (req.body?.serial && req.body.serial !== before?.serial && psxdc.info().auto) queueLookup(id(req));
   res.json({ ok: true });
 });
-app.delete('/api/editions/:id', (req, res) => {
-  const e = store.get('SELECT * FROM editions WHERE id = ?', id(req));
-  if (!e) return res.json({ ok: true });
-  const left = store.get('SELECT COUNT(*) n FROM editions WHERE game_id = ?', e.game_id).n;
-  if (left <= 1) return res.status(400).json({ error: 'A game needs at least one edition. Delete the game instead.' });
-  store.run('DELETE FROM edition_discs WHERE edition_id = ?', e.id);
-  store.run('DELETE FROM editions WHERE id = ?', e.id);
-  fs.rmSync(path.join(config.scansDir, String(e.id)), { recursive: true, force: true });
-  res.json({ ok: true });
-});
+app.get('/api/editions/:id/impact', (req, res) => res.json(removal.editionImpact(id(req)) || { error: 'Not found' }));
+app.delete('/api/editions/:id', (req, res) => res.json({ ok: true, ...removal.deleteEdition(id(req)) }));
 // Share the discs of another edition (identical Platinum pressings).
 app.post('/api/editions/:id/share-discs', (req, res) => {
   const from = Number(req.body?.from);
@@ -474,6 +478,7 @@ app.get('/api/settings', (req, res) => {
     apiToken: auth.apiToken(),
     psxdc: psxdc.info(),
     covers: covers.info(),
+    sbi: sbi.info(),
   });
 });
 app.post('/api/settings/redump/fetch', (req, res) => res.json({ jobId: jobs.enqueue('redump-fetch', 'Update the Redump list') }));
@@ -571,6 +576,21 @@ app.get('/api/console/chd/:dumpId', (req, res) => {
   if (!fs.existsSync(f)) return res.status(404).json({ error: 'Not ready yet' });
   res.sendFile(f);
 });
+app.post('/api/dumps/:id/sbi', upload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file received' });
+    res.json({ file: sbi.attach(id(req), req.file.path) });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  } finally {
+    if (req.file) fs.rmSync(req.file.path, { force: true });
+  }
+});
+app.post('/api/sbi/pack', upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file received' });
+  res.json({ jobId: jobs.enqueue('sbi-file', 'Load the SBI set', { file: req.file.path }) });
+});
+app.post('/api/sbi/fetch', (req, res) => res.json({ jobId: jobs.enqueue('sbi-fetch', 'Download the SBI set from redump.org', {}) }));
 app.get('/api/console/sbi/:dumpId', (req, res) => {
   const d = store.get('SELECT folder, sbi_file FROM dumps WHERE id = ?', Number(req.params.dumpId));
   if (!d?.sbi_file) return res.status(404).json({ error: 'No SBI file' });
@@ -587,9 +607,19 @@ app.get('/api/console/saves/:player/:edition/:kind', send((req, res) => {
 app.put('/api/console/saves/:player/:edition/:kind', rawBody, send((req) => consoleLib.putSave(Number(req.params.player), Number(req.params.edition), req.params.kind, req.body, req.query.device)));
 app.delete('/api/console/saves/:player/:edition/:kind', send((req) => (consoleLib.deleteSave(Number(req.params.player), Number(req.params.edition), req.params.kind), { ok: true })));
 app.get('/api/console/bios', send(() => consoleLib.listBios()));
-app.post('/api/console/bios', upload.array('files', 10), send((req) => {
+app.post('/api/console/bios', upload.array('files', 100), send((req) => {
   try {
-    return { saved: (req.files || []).map((f) => consoleLib.saveBios(f.path, f.originalname)), bios: consoleLib.listBios() };
+    const saved = [];
+    const skipped = [];
+    for (const f of req.files || []) {
+      try {
+        saved.push(consoleLib.saveBios(f.path, f.originalname));
+      } catch (e) {
+        skipped.push({ name: f.originalname, error: e.message });
+      }
+    }
+    if (!saved.length && skipped.length) throw Object.assign(new Error(skipped[0].error), { status: 400 });
+    return { saved, skipped, bios: consoleLib.listBios() };
   } finally {
     for (const f of req.files || []) fs.rmSync(f.path, { force: true });
   }
@@ -657,5 +687,9 @@ app.listen(config.port, () => {
     if (psxdc.info().auto && covers.info().missing) jobs.enqueue('covers-missing', 'Find covers for games without one', {});
   };
   setTimeout(missingCovers, 60 * 1000).unref();
+  // the SBI set for LibCrypt discs, once
+  setTimeout(() => {
+    if (!sbi.info().files) jobs.enqueue('sbi-fetch', 'Download the SBI set from redump.org', {});
+  }, 30 * 1000).unref();
   setInterval(missingCovers, 24 * 3600 * 1000).unref();
 });

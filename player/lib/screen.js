@@ -5,6 +5,7 @@ const sharp = require('sharp');
 
 const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 const FONT = 'DejaVu Sans, Inter, Helvetica, Arial, sans-serif';
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v * 8 + 4);
 
 function fbInfo(fb = 'fb0') {
   try {
@@ -42,65 +43,89 @@ function wrap(text, chars, lines = 2) {
 
 const mins = (s) => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(0, Math.round(s / 60))} min`);
 
-/** Build the SVG for one screen, at 1920×1080 (scaled to the TV afterwards). */
+/** Build the SVG for one screen, at 1920×1080 (scaled to the TV afterwards). Flat and dark, like the PS1's own menus. */
 function svgFor(sc) {
   const W = 1920;
   const H = 1080;
+  const M = 140; // keep clear of the TV's edges (overscan)
+  const INK = '#eceef3';
+  const SUB = '#9298a8';
+  const DIM = '#5c6273';
+  const ACC = '#6aa6ff';
   const p = sc.player;
   const chip = p
-    ? `<g transform="translate(96 84)"><circle cx="34" cy="34" r="34" fill="${esc(p.colour || '#3b82f6')}"/>
-        <text x="34" y="46" font-size="32" font-weight="700" text-anchor="middle" fill="#fff" font-family="${FONT}">${esc((p.name || '?')[0].toUpperCase())}</text>
-        <text x="90" y="46" font-size="34" fill="#e5ecff" font-family="${FONT}">${esc(p.name)}${p.remaining != null && sc.kind !== 'timesup' ? `  ·  ${mins(p.remaining)} left today` : ''}</text></g>`
+    ? `<g transform="translate(${M} ${M - 40})"><circle cx="30" cy="30" r="30" fill="${esc(p.colour || '#3b82f6')}"/>
+        <text x="30" y="41" font-size="30" font-weight="700" text-anchor="middle" fill="#fff" font-family="${FONT}">${esc((p.name || '?')[0].toUpperCase())}</text>
+        <text x="80" y="41" font-size="32" fill="${INK}" font-family="${FONT}">${esc(p.name)}${p.remaining != null && sc.kind !== 'timesup' ? `<tspan dx="22" fill="${SUB}">${mins(p.remaining)} left today</tspan>` : ''}</text></g>`
     : '';
-  const disc = (cx, cy, r, colour = 'rgba(255,255,255,.10)') => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${colour}"/><circle cx="${cx}" cy="${cy}" r="${r * 0.125}" fill="#0b1430"/>`;
+  // a disc, drawn flat: grey body, darker data ring, clear hub
+  const disc = (cx, cy, r, tint = '#3a3f4c') => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}"/><circle cx="${cx}" cy="${cy}" r="${r * 0.97}" fill="none" stroke="#4a505e" stroke-width="3"/>
+    <circle cx="${cx}" cy="${cy}" r="${r * 0.33}" fill="#262a33"/><circle cx="${cx}" cy="${cy}" r="${r * 0.2}" fill="#4a505e"/><circle cx="${cx}" cy="${cy}" r="${r * 0.125}" fill="#050608"/>`;
+  const head = (t, y = 660, size = 80) => `<text x="${W / 2}" y="${y}" font-size="${size}" font-weight="700" text-anchor="middle" fill="${INK}" font-family="${FONT}">${esc(t)}</text>`;
+  const sub = (t, y = 740, size = 38, fill = SUB) => `<text x="${W / 2}" y="${y}" font-size="${size}" text-anchor="middle" fill="${fill}" font-family="${FONT}">${esc(t)}</text>`;
   let main = '';
-  const head = (t, y = 560, size = 84) => `<text x="${W / 2}" y="${y}" font-size="${size}" font-weight="700" text-anchor="middle" fill="#fff" font-family="${FONT}">${esc(t)}</text>`;
-  const sub = (t, y = 650, size = 40, fill = '#aab8e0') => `<text x="${W / 2}" y="${y}" font-size="${size}" text-anchor="middle" fill="${fill}" font-family="${FONT}">${esc(t)}</text>`;
   switch (sc.kind) {
     case 'idle':
-      main = disc(W / 2, 360, 170) + head(p ? 'Put a disc on' : 'Tap your token', 660) + sub(p ? 'The game starts by itself' : 'Then put a disc on', 740);
+      main = disc(W / 2, 380, 160) + head(p ? 'Put a disc on' : 'Tap your token') + sub(p ? 'The game starts by itself' : 'Then put a disc on');
       break;
     case 'hello':
-      main = `<circle cx="${W / 2}" cy="360" r="150" fill="${esc(p?.colour || '#3b82f6')}"/><text x="${W / 2}" y="410" font-size="150" font-weight="700" text-anchor="middle" fill="#fff" font-family="${FONT}">${esc((p?.name || '?')[0].toUpperCase())}</text>` +
-        head(`Hi ${p?.name || ''}!`, 660) + sub(p?.remaining != null ? `${mins(p.remaining)} to play today. Put a disc on.` : 'Put a disc on.', 740);
+      main = `<circle cx="${W / 2}" cy="380" r="140" fill="${esc(p?.colour || '#3b82f6')}"/><text x="${W / 2}" y="428" font-size="140" font-weight="700" text-anchor="middle" fill="#fff" font-family="${FONT}">${esc((p?.name || '?')[0].toUpperCase())}</text>` +
+        head(`Hi ${p?.name || ''}!`) + sub(p?.remaining != null ? `${mins(p.remaining)} to play today. Put a disc on.` : 'Put a disc on.');
       break;
     case 'loading': {
       const lines = wrap(sc.title, 22, 3);
       const y0 = 540 - lines.length * 40;
-      main = (sc.cover ? '' : disc(W / 2 - 370, 550, 240, 'rgba(255,255,255,.12)')) +
-        lines.map((l, i) => `<text x="${W / 2 - 40}" y="${y0 + i * 82}" font-size="66" font-weight="700" fill="#fff" font-family="${FONT}">${esc(l)}</text>`).join('') +
-        `<text x="${W / 2 - 40}" y="${y0 + lines.length * 82 + 10}" font-size="38" fill="#aab8e0" font-family="${FONT}">${esc(sc.line || 'Starting…')}</text>` +
-        (sc.progress != null ? `<rect x="${W / 2 - 40}" y="${y0 + lines.length * 82 + 60}" width="720" height="16" rx="8" fill="rgba(255,255,255,.15)"/><rect x="${W / 2 - 40}" y="${y0 + lines.length * 82 + 60}" width="${Math.round(720 * Math.min(1, sc.progress))}" height="16" rx="8" fill="#409cff"/>` : '');
+      const x = W / 2 - 40;
+      main = (sc.cover ? '' : disc(W / 2 - 370, 540, 230)) +
+        lines.map((l, i) => `<text x="${x}" y="${y0 + i * 82}" font-size="66" font-weight="700" fill="${INK}" font-family="${FONT}">${esc(l)}</text>`).join('') +
+        `<text x="${x}" y="${y0 + lines.length * 82 + 10}" font-size="36" fill="${SUB}" font-family="${FONT}">${esc(sc.line || 'Starting…')}</text>` +
+        (sc.progress != null ? `<rect x="${x}" y="${y0 + lines.length * 82 + 60}" width="700" height="12" rx="6" fill="#1c1f27"/><rect x="${x}" y="${y0 + lines.length * 82 + 60}" width="${Math.max(12, Math.round(700 * Math.min(1, sc.progress)))}" height="12" rx="6" fill="${ACC}"/>` : '');
       break;
     }
     case 'timesup':
-      main = `<mask id="moon"><rect width="${W}" height="${H}" fill="#fff"/><circle cx="${W / 2 + 70}" cy="300" r="150" fill="#000"/></mask><circle cx="${W / 2}" cy="340" r="160" fill="#ffd66b" mask="url(#moon)"/>` + head(`That's all for today${p ? `, ${p.name}` : ''}`, 600) + sub('Your game is saved. See you tomorrow!', 690);
+      main = `<mask id="moon"><rect width="${W}" height="${H}" fill="#fff"/><circle cx="${W / 2 + 64}" cy="344" r="140" fill="#000"/></mask><circle cx="${W / 2}" cy="380" r="150" fill="#f3d27a" mask="url(#moon)"/>` +
+        head(`That's all for today${p ? `, ${p.name}` : ''}`) + sub('Your game is saved. See you tomorrow!');
       break;
     case 'who':
-      main = disc(W / 2, 360, 170) + head('Who is playing?', 660) + sub('Lift the disc, tap your token, then put the disc back', 740);
+      main = disc(W / 2, 380, 160) + head('Who is playing?') + sub('Lift the disc, tap your token, then put the disc back');
       break;
     case 'unknown':
-      main = disc(W / 2, 360, 170, 'rgba(64,156,255,.35)') + head('A new disc!', 660) + sub('Link it in the vault: Console → Discs', 740) + sub(sc.uid, 810, 30, '#6f80b0');
+      main = disc(W / 2, 380, 160, '#2f4a78') + head('A new disc!') + sub('Link it in the vault, under Console') + sub(sc.uid, 800, 28, DIM);
       break;
     case 'notready':
-      main = disc(W / 2, 360, 170) + head(sc.title ? 'Not ripped yet' : 'Nothing to play', 660) + sub(sc.title ? `${sc.title} has no disc in the vault yet` : '', 740);
+      main = disc(W / 2, 380, 160) + head(sc.title ? 'Not ripped yet' : 'Nothing to play') + sub(sc.title ? `${sc.title} has no disc in the vault yet` : '');
       break;
     case 'stopped':
-      main = disc(W / 2, 360, 170) + head('Game stopped', 660) + sub('Lift the disc and put it back to play again', 740);
+      main = disc(W / 2, 380, 160) + head('Game stopped') + sub('Lift the disc and put it back to play again');
       break;
     case 'error':
-      main = head('Something went wrong', 520, 72) + sub(sc.message || '', 610) + (sc.hint ? sub(sc.hint, 680, 34, '#6f80b0') : '');
+      main = head('Something went wrong', 500, 70) + sub(sc.message || '', 580) + (sc.hint ? sub(sc.hint, 640, 32, DIM) : '');
+      break;
+    case 'wifi':
+      // own setup network: join it by scanning the code
+      main = `<text x="${M + 20}" y="330" font-size="70" font-weight="700" fill="${INK}" font-family="${FONT}">Connect to Wi-Fi</text>
+        <text x="${M + 20}" y="410" font-size="36" fill="${SUB}" font-family="${FONT}">Scan the code with your phone,</text>
+        <text x="${M + 20}" y="460" font-size="36" fill="${SUB}" font-family="${FONT}">then pick your home Wi-Fi.</text>
+        <text x="${M + 20}" y="560" font-size="30" fill="${DIM}" font-family="${FONT}">Or join the network</text>
+        <text x="${M + 20}" y="610" font-size="40" font-weight="700" fill="${INK}" font-family="${FONT}">${esc(sc.ssid || '')}</text>
+        <text x="${M + 20}" y="660" font-size="30" fill="${DIM}" font-family="${FONT}">password <tspan fill="${INK}" font-weight="700">${esc(sc.password || '')}</tspan></text>
+        <text x="${M + 20}" y="720" font-size="30" fill="${DIM}" font-family="${FONT}">and open <tspan fill="${ACC}">${esc(sc.address || 'http://10.42.0.1')}</tspan></text>
+        ${sc.message ? `<text x="${M + 20}" y="820" font-size="30" fill="#f0a060" font-family="${FONT}">${esc(sc.message)}</text>` : ''}
+        <rect x="${W - M - 520}" y="250" width="520" height="520" rx="28" fill="#ffffff"/>`;
+      break;
+    case 'boot':
+      main = disc(W / 2, H / 2, 120);
       break;
     case 'setup':
     default:
-      main = head('Almost ready', 460, 84) + sub('Open this address on your phone or Mac to finish the setup:', 560) +
-        `<text x="${W / 2}" y="660" font-size="64" font-weight="700" text-anchor="middle" fill="#409cff" font-family="${FONT}">${esc(sc.address || 'http://ps1console.local')}</text>` +
-        (sc.message ? sub(sc.message, 760, 34, '#6f80b0') : '');
+      main = head('Almost ready', 470, 76) + sub('Open this address on your phone or Mac to finish the setup:', 550) +
+        `<text x="${W / 2}" y="650" font-size="60" font-weight="700" text-anchor="middle" fill="${ACC}" font-family="${FONT}">${esc(sc.address || 'http://ps1console.local')}</text>` +
+        (sc.message ? sub(sc.message, 740, 32, DIM) : '');
   }
+  const foot = sc.footer ? String(sc.footer).split('\n') : [];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-    <defs><radialGradient id="bg" cx="50%" cy="0%" r="110%"><stop offset="0" stop-color="#1d3b8f"/><stop offset=".55" stop-color="#0f1d48"/><stop offset="1" stop-color="#0b1430"/></radialGradient></defs>
-    <rect width="${W}" height="${H}" fill="url(#bg)"/>${chip}${main}
-    ${sc.footer ? `<text x="${W - 96}" y="${H - 70}" font-size="28" text-anchor="end" fill="#5d6e9e" font-family="${FONT}">${esc(sc.footer)}</text>` : ''}</svg>`;
+    <rect width="${W}" height="${H}" fill="#050608"/>${chip}${main}
+    ${foot.map((l, i) => `<text x="${W - M}" y="${H - M + 40 - (foot.length - 1 - i) * 34}" font-size="26" text-anchor="end" fill="${DIM}" font-family="${FONT}">${esc(l)}</text>`).join('')}</svg>`;
 }
 
 async function renderPng(sc, width = 1920, height = 1080) {
@@ -108,10 +133,14 @@ async function renderPng(sc, width = 1920, height = 1080) {
   if (sc.kind === 'loading' && sc.cover) {
     try {
       const cover = await sharp(sc.cover).resize(560, 560, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
-      layers.push({ input: cover, left: 1920 / 2 - 40 - 560 - 90, top: 270 });
+      layers.push({ input: cover, left: 1920 / 2 - 40 - 560 - 90, top: 260 });
     } catch {
       /* a broken cover is not worth failing over */
     }
+  }
+  if (sc.kind === 'wifi' && sc.qr) {
+    const { qrSvg } = require('./qr');
+    layers.push({ input: Buffer.from(qrSvg(sc.qr, 460)), left: 1920 - 140 - 520 + 30, top: 280 });
   }
   let img = sharp(Buffer.from(svgFor(sc)));
   if (layers.length) img = sharp(await img.png().toBuffer()).composite(layers);
@@ -148,7 +177,12 @@ class Screen {
         const r = data[i];
         const g = data[i + 1];
         const b = data[i + 2];
-        if (fb.bpp === 16) out.writeUInt16LE(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3), y * fb.stride + x * 2);
+        if (fb.bpp === 16) {
+          // ordered dithering hides the steps of 16-bit colour in covers and dark areas
+          const d = BAYER[(y & 3) * 4 + (x & 3)];
+          const q = (v, bits) => Math.min(255, v + ((d << (8 - bits)) >> 7)) >> (8 - bits);
+          out.writeUInt16LE((q(r, 5) << 11) | (q(g, 6) << 5) | q(b, 5), y * fb.stride + x * 2);
+        }
         else {
           const o = y * fb.stride + x * 4;
           out[o] = b;
@@ -159,6 +193,14 @@ class Screen {
       }
     }
     fs.writeFileSync(fb.dev, out);
+    // the start-up picture is kept, so the next boot can show it straight away
+    if (sc.kind === 'boot' && this.splashFile) {
+      try {
+        fs.writeFileSync(this.splashFile, out);
+      } catch {
+        /* not important */
+      }
+    }
   }
   /** While the emulator owns the TV. */
   pause() {

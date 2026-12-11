@@ -314,6 +314,7 @@ a.btn { text-decoration: none; }
 .picked div { display: flex; justify-content: space-between; gap: 10px; background: var(--tile); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
 .picked div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tip { display: flex; gap: 10px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-top: 14px; }
+.tip.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); margin: 0 0 10px; }
 .tip svg { color: var(--accent); width: 16px; height: 16px; margin-top: 1px; }
 
 /* login */
@@ -422,7 +423,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 @media (max-width: 860px) { .viewer .stage { padding: 0 8px 70px; } .viewer .stage img { max-width: 100%; } .viewer .nav-btn { top: auto; bottom: 16px; transform: none; } .cond .f { grid-template-columns: 1fr 130px; } }
 
 /* disc console */
-.who { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; flex: none; }
+.pav { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; flex: none; }
 .prow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .prow + .prow { border-top: 1px solid var(--line); }
 .prow .tx { flex: 1; min-width: 0; }
@@ -784,6 +785,7 @@ const Views = {
         <div class="dactions">
           <button class="btn soft" data-act="new-edition">${ic('plus')} Add edition</button>
           <button class="btn ghost" data-act="edit-game">${ic('edit')} Edit</button>
+          <button class="ibtn" data-act="del-game" aria-label="Delete game" title="Delete game">${ic('trash')}</button>
         </div>
       </div>
       <div class="dgrid">
@@ -834,7 +836,7 @@ const Views = {
     const o = await api('GET', 'api/console/overview');
     S.console = o;
     const mins = (sec) => sec == null ? '' : sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.round(sec % 3600 / 60)} min` : `${Math.round(sec / 60)} min`;
-    const who = (p) => `<span class="who" style="background:${esc(p?.colour || '#94a3b8')}">${esc(initials(p?.name || '?'))}</span>`;
+    const who = (p) => `<span class="pav" style="background:${esc(p?.colour || '#94a3b8')}">${esc(initials(p?.name || '?'))}</span>`;
     const pById = Object.fromEntries(o.players.map(p => [p.id, p]));
     const devState = (d) => {
       const st = d.status || {};
@@ -909,7 +911,7 @@ const Views = {
         </ol></div>
       <div class="panel"><div class="panel-h"><h3>PS1 BIOS</h3><button class="btn ghost sm" data-act="bios-upload">${ic('upload')} Add</button></div>
         <p>Games run without one, but a dump of your own PS1's BIOS gives the best compatibility. The console downloads it from here.</p>
-        ${o.bios.length ? o.bios.map(b => `<div class="compat"><div><b class="mono">${esc(b.name)}</b><span>${b.known ? esc(b.known) : 'Not a known version, but it may work'}</span></div><button class="ibtn" data-act="del-bios" data-name="${esc(b.name)}" aria-label="Delete" title="Delete">${ic('trash')}</button></div>`).join('') : '<span class="pill grey">None added</span>'}
+        ${o.bios.length ? `<p class="hint" style="margin-top:-4px">For each game the console uses the newest BIOS from the game's region.</p>` + o.bios.map(b => `<div class="compat"><div><b class="mono">${esc(b.name)}</b><span>${esc([b.version ? `Version ${b.version}` : null, b.region, b.known].filter(Boolean).join(' · ') || 'Version unknown, may still work')}</span></div><button class="ibtn" data-act="del-bios" data-name="${esc(b.name)}" aria-label="Delete" title="Delete">${ic('trash')}</button></div>`).join('') : '<span class="pill grey">None added</span>'}
         <input type="file" id="biosIn" multiple hidden></div>
       <div class="panel"><div class="panel-h"><h3>Console key</h3></div>
         <p>Put this address and key in <span class="mono">ps1console.txt</span> on the SD card, or on the console's own setup page.</p>
@@ -920,7 +922,7 @@ const Views = {
     </div></div>`;
   },
   async after_console() {
-    $('#biosIn')?.addEventListener('change', async (e) => { const fd = new FormData(); [...e.target.files].forEach(f => fd.append('files', f, f.name)); try { const r = await uploadForm('api/console/bios', fd); toast(r.saved.map(b => b.known || b.name).join(', ') + ' added'); } catch (err) { toast(err.message); } render(); });
+    $('#biosIn')?.addEventListener('change', async (e) => { const fd = new FormData(); [...e.target.files].forEach(f => fd.append('files', f, f.name)); try { const r = await uploadForm('api/console/bios', fd); const n = r.saved.filter(b => !b.duplicate).length; toast(`${n} BIOS file${n === 1 ? '' : 's'} added${r.saved.length > n ? `, ${r.saved.length - n} already there` : ''}${r.skipped.length ? `, ${r.skipped.length} skipped (not a PS1 BIOS)` : ''}`); } catch (err) { toast(err.message); } render(); });
     api('GET', 'api/settings').then(s => { const k = $('#ckey'); if (k) { k.textContent = s.apiToken; k.dataset.key = s.apiToken; } }).catch(() => {});
     clearInterval(S.consoleTimer);
     S.consoleTimer = setInterval(async () => {
@@ -944,7 +946,10 @@ const Views = {
         <p>Every rip is compared with the Redump database: a match means the copy is bit-perfect, and gives it its proper name.</p>
         <dl class="kv" style="margin:0 0 14px">${s.redump ? `<dt>List</dt><dd>${esc(s.redump.name)} ${esc(s.redump.version)}</dd><dt>Discs</dt><dd class="num">${Number(s.redump.games).toLocaleString('en-GB')}</dd><dt>Loaded</dt><dd>${fmtDate(s.redump.loaded)}</dd>` : '<dt>List</dt><dd><span class="pill warn">Not loaded yet</span></dd>'}</dl>
         <button class="btn soft sm" data-act="redump-fetch">${ic('refresh')} Update from redump.org</button>
-        <button class="btn ghost sm" data-act="redump-upload">${ic('upload')} Upload a DAT file</button><input type="file" id="datIn" accept=".dat,.zip" hidden></div>
+        <button class="btn ghost sm" data-act="redump-upload">${ic('upload')} Upload a DAT file</button><input type="file" id="datIn" accept=".dat,.zip" hidden>
+        <p style="margin:16px 0 10px">LibCrypt-protected discs need an SBI file to play properly. ${s.sbi.files ? `The vault has Redump's set of ${s.sbi.files} and adds the right one to each matching rip.` : 'The vault downloads Redump’s set of SBI files and adds the right one to each matching rip.'}</p>
+        <button class="btn soft sm" data-act="sbi-fetch">${ic('refresh')} ${s.sbi.files ? 'Update' : 'Get'} the SBI set</button>
+        <button class="btn ghost sm" data-act="sbi-upload">${ic('upload')} Upload an SBI set</button></div>
       <div class="panel"><div class="panel-h"><h3>PSP loader files</h3></div>
         <p>Every EBOOT.PBP needs Sony's PS1 loader inside. It isn't part of the vault, so add it from a PS1 Classic you own: upload its <b>EBOOT.PBP</b> (the vault takes DATA.PSP from it) and <b>PGD.BIN</b>.</p>
         <div class="compat"><div><b>DATA.PSP</b><span>The loader that starts the game</span></div>${ld('DATA.PSP')}</div>
@@ -1041,7 +1046,10 @@ function sidePanels(g) {
     <div class="panel"><div class="panel-h"><h3>Disc check</h3></div>
       ${tabs}
       ${e.discs.length ? e.discs.map(d => `<div class="compat"><div><b>${e.discs.length > 1 ? `Disc ${d.no}` : esc(d.serial || 'Disc')}</b><span>${esc(d.redumpName || 'Not found in the Redump list')}</span></div>${d.verified ? '<span class="pill good">Bit-perfect</span>' : '<span class="pill warn">Unverified</span>'}</div>
+        ${d.libcrypt && !d.sbi ? `<div class="tip warn">${ic('info')}<span><b>LibCrypt protected, SBI missing.</b> Without it the game can freeze later on. Get the SBI from this disc's page on redump.org, then <button class="link" style="font-size:inherit" data-act="add-sbi" data-id="${d.dumpId}">add it here</button>.</span></div>` : ''}
+        ${d.libcrypt && d.sbi ? `<div class="hint" style="margin:-2px 0 8px">${ic('check')} LibCrypt protected · SBI included</div>` : ''}
         <details class="khist"><summary>${d.tracks.length} track${d.tracks.length === 1 ? '' : 's'}${d.sbi ? ' · SBI included' : ''}</summary>
+          ${d.libcrypt || d.sbi ? '' : `<button class="link" style="margin:0 0 8px" data-act="add-sbi" data-id="${d.dumpId}">Add an SBI file</button>`}
           <table class="trk">${d.tracks.map(t => `<tr><td>${t.number}</td><td><b style="font-weight:500">${esc(t.type === 'AUDIO' ? 'Audio' : 'Data')}</b> · ${fmtSize(t.size)} · CRC ${esc(t.crc32)} ${t.matched ? '<span class="pill good" style="padding:1px 7px">Match</span>' : ''}<br><button class="hash" data-act="copy" data-text="${t.sha1}">sha1 ${t.sha1}</button></td></tr>`).join('')}</table>
           <button class="link" style="margin-top:8px;color:var(--bad)" data-act="unlink" data-id="${e.id}" data-no="${d.no}">Unlink from this edition</button></details>`).join('')
         : '<p class="hint" style="margin:0">No disc ripped for this edition yet.</p>'}
@@ -1080,6 +1088,31 @@ function psxdcStatus(e) {
   return `<span>Not looked up on PlayStation DataCenter yet.</span>`;
 }
 
+/* ============ deleting ============ */
+async function deleteFlow(kind, id) {
+  const imp = await api('GET', `api/${kind === 'game' ? 'games' : 'editions'}/${id}/impact`);
+  const g = S.game;
+  const ed = kind === 'edition' ? g?.editions.find(e => e.id === id) : null;
+  const whole = kind === 'game' || imp.last;
+  const parts = [];
+  if (whole && imp.editions > 1) parts.push(`${imp.editions} editions`);
+  if (imp.scans) parts.push(`${imp.scans} scan${imp.scans === 1 ? '' : 's'}`);
+  if (imp.rips) parts.push(`${imp.rips === 1 ? 'the rip' : `${imp.rips} rips`} (${fmtSize(imp.bytes)})`);
+  if (imp.tags) parts.push(`its console disc`);
+  if (imp.saves) parts.push(`${imp.saves} console save${imp.saves === 1 ? '' : 's'}`);
+  let body = '';
+  if (kind === 'edition' && imp.last) body += `${edName(ed)} is the only edition of ${g.title}, so the whole game goes. `;
+  body += parts.length ? `This removes ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} from the vault.` : 'There is nothing else stored for it.';
+  if (imp.shared) body += ` ${imp.shared === 1 ? 'One rip is' : `${imp.shared} rips are`} also used by another edition and stay${imp.shared === 1 ? 's' : ''}.`;
+  body += ' This can’t be undone.';
+  confirmBox(whole ? `Delete ${g.title}?` : `Delete ${edName(ed)}?`, body, whole ? 'Delete game' : 'Delete edition', async () => {
+    await api('DELETE', `api/${kind === 'game' ? 'games' : 'editions'}/${id}`);
+    toast(whole ? 'Game deleted' : 'Edition deleted');
+    refreshChrome();
+    if (whole) go('library'); else render();
+  });
+}
+
 /* ============ console modals ============ */
 const discsSafe = (t) => String(t).replace(/[\\/:*?"<>|]+/g, ' ').trim();
 const LIMITS = [['', 'No limit'], ...[15, 30, 45, 60, 90, 120, 180].map(m => [m, m < 60 ? `${m} minutes a day` : `${m / 60} hour${m > 60 ? 's' : ''} a day`.replace('1.5 hours', '1½ hours')])];
@@ -1093,14 +1126,15 @@ function playerModal(existing) {
       { name: 'name', label: 'Name', required: true, ph: 'Name' },
       { name: 'colour', label: 'Colour', type: 'color' },
       { name: 'daily_minutes', label: 'Play time', type: 'select', options: opts, full: true },
+      { name: 'debug', label: 'Technical details on the TV', type: 'select', options: [['0', 'Hide (normal)'], ['1', 'Show: version, network and reader, for testing']], full: true },
     ],
-    values: existing ? { ...existing, daily_minutes: existing.daily_minutes ?? '' } : { colour: ['#ec4899', '#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6'][(S.console?.players.length || 0) % 5] },
+    values: existing ? { ...existing, daily_minutes: existing.daily_minutes ?? '', debug: existing.debug ? '1' : '0' } : { colour: ['#ec4899', '#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6'][(S.console?.players.length || 0) % 5] },
     body: existing ? `<div class="compat" style="margin-top:14px"><div><b>Token</b><span>${existing.tag ? `Linked <span class="mono">${esc(existing.tag)}</span>` : 'Not linked yet. Tap a new token on the console, then link it under Discs.'}</span></div></div>` : '',
     submit: existing ? 'Save' : 'Add player',
     danger: existing ? 'Delete player' : null,
     onSubmit: async (d) => {
       if (!d.name) throw new Error('Give the player a name');
-      const body = { ...d, daily_minutes: d.daily_minutes === '' ? null : Number(d.daily_minutes) };
+      const body = { ...d, daily_minutes: d.daily_minutes === '' ? null : Number(d.daily_minutes), debug: d.debug === '1' };
       if (existing) await api('PATCH', 'api/console/players/' + existing.id, body); else await api('POST', 'api/console/players', body);
       closeModal(); toast('Saved'); render();
     },
@@ -1194,7 +1228,7 @@ function gameModal(existing) {
       if (existing) { await api('PATCH', 'api/games/' + existing.id, body); closeModal(); toast('Saved'); render(); }
       else { const r = await api('POST', 'api/games', body); if (d.wanted) { const g = await api('GET', 'api/games/' + r.id); await api('PATCH', 'api/editions/' + g.editions[0].id, { owned: 0 }); } closeModal(); refreshChrome(); go('game', { id: r.id }); }
     },
-    onDanger: () => confirmBox(`Delete ${existing.title}?`, 'The game, its editions and scans are removed from the vault. Ripped discs have to be unlinked first.', 'Delete game', async () => { await api('DELETE', 'api/games/' + existing.id); toast('Game deleted'); refreshChrome(); go('library'); }),
+    onDanger: () => { closeModal(); deleteFlow('game', existing.id); },
   });
 }
 async function editionModal(existing) {
@@ -1226,7 +1260,7 @@ async function editionModal(existing) {
         await api('PATCH', 'api/editions/' + r.id, body); closeModal(); S.edition[S.game.id] = r.id; render();
       }
     },
-    onDanger: () => confirmBox(`Delete ${edName(existing)}?`, `${existing.scans.length} scan${existing.scans.length === 1 ? '' : 's'} are removed. Ripped discs stay in the vault.`, 'Delete edition', async () => { await api('DELETE', 'api/editions/' + existing.id); toast('Edition deleted'); render(); }),
+    onDanger: () => { closeModal(); deleteFlow('edition', existing.id); },
   });
 }
 
@@ -1373,7 +1407,11 @@ document.addEventListener('click', async (e) => {
       case 'edit-game': gameModal(S.game); break;
       case 'new-edition': editionModal(); break;
       case 'edit-edition': editionModal(S.game.editions.find(x => x.id === id)); break;
-      case 'del-edition': { const ed = S.game.editions.find(x => x.id === id); confirmBox(`Delete ${edName(ed)}?`, `${ed.scans.length} scan${ed.scans.length === 1 ? '' : 's'} are removed. Ripped discs stay in the vault.`, 'Delete edition', async () => { await api('DELETE', 'api/editions/' + id); toast('Edition deleted'); render(); }); break; }
+      case 'del-edition': await deleteFlow('edition', id); break;
+      case 'del-game': await deleteFlow('game', S.game.id); break;
+      case 'add-sbi': { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.sbi'; inp.onchange = async () => { const fd = new FormData(); fd.append('file', inp.files[0]); try { await uploadForm(`api/dumps/${id}/sbi`, fd); toast('SBI added'); render(); } catch (err) { toast(err.message); } }; inp.click(); break; }
+      case 'sbi-fetch': { const r = await api('POST', 'api/sbi/fetch'); toast('Downloading the SBI set…'); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(`${j.result.files} SBI files · ${j.result.attached} added to your rips`); else if (j.status === 'failed') toast(j.message); if (S.route.v === 'settings') render(); }); break; }
+      case 'sbi-upload': { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.zip,.7z'; inp.onchange = async () => { const fd = new FormData(); fd.append('file', inp.files[0]); try { const r = await uploadForm('api/sbi/pack', fd); watchJob(r.jobId, (j) => { if (j.status === 'done') toast(`${j.result.files} SBI files · ${j.result.attached} added to your rips`); else if (j.status === 'failed') toast(j.message); if (S.route.v === 'settings') render(); }); } catch (err) { toast(err.message); } }; inp.click(); break; }
       case 'upload': uploadModal(id); break;
       case 'shots': viewer(gameScreens(S.game), Number(el.dataset.i), { single: true }); break;
       case 'more-desc': { const d = $('#descText'); d.classList.toggle('clamp'); el.textContent = d.classList.contains('clamp') ? 'Read more' : 'Show less'; break; }

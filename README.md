@@ -38,6 +38,10 @@ After every import (and when you type a serial), the vault looks the edition up 
 
 The vault reads the site's three game lists once a week and then one page per game, one request at a time with a pause in between, and keeps a copy of everything. Turn automatic lookups off, or look up everything at once, in **Settings → PlayStation DataCenter**.
 
+### LibCrypt and SBI files
+
+Some European discs (Magical Racing Tour, for one) are protected with LibCrypt and need an SBI file to play properly in emulators. The vault downloads Redump's set of SBI files and adds the right one to every matching rip, for the console and the DuckStation download. For a disc Redump doesn't match, add the SBI by hand from the game's Disc check panel.
+
 ### Covers for every game
 
 A game with no front cover (no scan of your own, nothing on PlayStation DataCenter, or no serial) gets box art from the [libretro thumbnails](https://github.com/libretro-thumbnails/Sony_-_PlayStation) project, matched on the disc's Redump name or the game's title and region. Those covers are marked **Web**; your own scan replaces them. The vault checks for missing covers a minute after it starts and then once a day, or use **Find missing covers** in Settings.
@@ -93,6 +97,10 @@ Lay the reader flat with the disc resting on it, centred over the antenna.
 2. Write it with Raspberry Pi Imager: **Choose OS → Use custom**.
 3. Open the card's `bootfs` on your Mac and edit **ps1console.txt**: the vault address (as you open it in the browser), the console key (in the vault under **Console**), a name, and your Wi-Fi. The Wi-Fi password is removed from the file once it has been used.
 4. Put the card in the Pi, connect the TV and switch it on. The console appears on the vault's Console page within a minute.
+
+No Wi-Fi in `ps1console.txt`, or it can't connect? The console starts its own network, **PS1 Console Setup**, and shows a QR code on the TV. Scan it with your phone, pick your home Wi-Fi and fill in the vault details on the page that opens.
+
+To see the console's version, network and reader on the TV while testing, edit your player on the vault's Console page and set **Technical details on the TV** to Show.
 
 The console also has its own page at `http://ps1console.local` (or its IP address, shown on the TV until it's set up) for the same settings and a reader check.
 

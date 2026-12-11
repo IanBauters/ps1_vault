@@ -7,6 +7,19 @@ const { sha1File } = require('./vault');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Europe, America or Japan, from the edition's region or its serial. */
+function gameRegion(e = {}) {
+  const r = String(e.region || '').toLowerCase();
+  if (/pal|europe|uk|france|germany|spain|italy|netherlands|australia/.test(r)) return 'Europe';
+  if (/usa|ntsc-u|america|canada/.test(r)) return 'America';
+  if (/japan|ntsc-j|asia/.test(r)) return 'Japan';
+  const s = String(e.serial || '').toUpperCase();
+  if (/^S[CL]E[SD]/.test(s)) return 'Europe';
+  if (/^S[CL]US/.test(s)) return 'America';
+  if (/^S[CL][PM][SM]/.test(s)) return 'Japan';
+  return 'Europe';
+}
+
 class Player extends EventEmitter {
   constructor({ vault, emulator, screen, paths, version = '0.0.0', cacheGb = 0, log = console }) {
     super();
@@ -60,7 +73,7 @@ class Player extends EventEmitter {
     this.players = r.players || [];
     this.settings = r.settings || this.settings;
     this.vaultPlayer = r.player;
-    await this.syncBios(r.bios || []);
+    await this.syncBios(r.bios || [], r.bios_info || []);
     // back to the default player after a while without a disc
     if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && Date.now() - this.lastActivity > this.settings.reset_minutes * 60000) {
       const def = this.settings.default_player || null;
@@ -75,16 +88,35 @@ class Player extends EventEmitter {
     return r;
   }
 
-  async syncBios(names) {
+  /** Keep a copy of every BIOS from the vault; the one that suits each game is put in place when it starts. */
+  async syncBios(names, info = []) {
+    const store = path.join(this.paths.system, 'bios');
+    fs.mkdirSync(store, { recursive: true });
+    const have = new Set(fs.readdirSync(store).filter((f) => f.endsWith('.bin')));
+    for (const n of names) if (!have.has(n)) await this.vault.download(`/api/console/bios/${encodeURIComponent(n)}`, path.join(store, n));
+    for (const n of have) if (!names.includes(n)) fs.rmSync(path.join(store, n), { force: true });
+    this.biosInfo = info.length ? info : names.map((name) => ({ name, region: null, version: null }));
+  }
+
+  /** The BIOS for a game's region (newest version first), under the name the emulator looks for. */
+  placeBios(edition) {
     const dir = this.paths.system;
-    const have = new Set(fs.readdirSync(dir).filter((f) => f.endsWith('.bin')));
-    for (const n of names) if (!have.has(n)) await this.vault.download(`/api/console/bios/${encodeURIComponent(n)}`, path.join(dir, n));
-    for (const n of have) if (!names.includes(n)) fs.rmSync(path.join(dir, n), { force: true });
+    for (const f of fs.readdirSync(dir)) if (/^scph.*\.bin$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+    const list = (this.biosInfo || []).filter((b) => fs.existsSync(path.join(dir, 'bios', b.name)));
+    if (!list.length) return null; // the emulator's built-in BIOS takes over
+    const region = gameRegion(edition);
+    const ver = (b) => Number(b.version || 0);
+    const fit = (b) => (b.region === region ? 2 : b.region ? 0 : 1); // right region, then unknown, then another region
+    const pick = [...list].sort((a, b) => fit(b) - fit(a) || ver(b) - ver(a))[0];
+    fs.copyFileSync(path.join(dir, 'bios', pick.name), path.join(dir, 'scph1001.bin'));
+    return pick.name;
   }
 
   show(sc) {
     const p = this.who && this.playerById(this.who);
-    return this.screen.show({ player: p || null, footer: this.footer, ...sc });
+    // technical details only for players marked for testing in the vault
+    const footer = p?.debug && this.debugInfo ? this.debugInfo() : null;
+    return this.screen.show({ player: p || null, footer, ...sc });
   }
   showIdle() {
     this.state = 'idle';
@@ -220,6 +252,7 @@ class Player extends EventEmitter {
     this.game.local = local;
     if (this.disc !== uid) return this.abortLoading();
 
+    this.game.bios = this.placeBios(ed);
     await loading('Here we go!', 1);
     this.screen.pause();
     try {
@@ -389,4 +422,4 @@ class Player extends EventEmitter {
   }
 }
 
-module.exports = { Player };
+module.exports = { Player, gameRegion };

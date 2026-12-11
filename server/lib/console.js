@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 `);
 
+for (const sql of ['ALTER TABLE players ADD COLUMN debug INTEGER DEFAULT 0']) {
+  try {
+    store.db.exec(sql);
+  } catch {
+    /* already there */
+  }
+}
+
 const savesDir = path.join(config.dataDir, 'saves');
 const biosDir = path.join(config.systemDir, 'bios');
 const SAVE_KINDS = ['card', 'state'];
@@ -108,6 +116,7 @@ function listPlayers() {
   const day = today();
   return store.all('SELECT * FROM players ORDER BY id').map((p) => ({
     ...p,
+    debug: !!p.debug,
     tag: (store.get('SELECT uid FROM tags WHERE player_id = ?', p.id) || {}).uid || null,
     played_today: playedToday(p.id, day),
     bonus_today: bonusToday(p.id, day),
@@ -125,6 +134,7 @@ function cleanPlayer(body) {
     out.name = String(body.name).trim().slice(0, 40);
     if (!out.name) throw Object.assign(new Error('Give the player a name'), { status: 400 });
   }
+  if (body.debug !== undefined) out.debug = body.debug === true || body.debug === 1 || body.debug === '1' || body.debug === 'on' ? 1 : 0;
   if (body.colour !== undefined) out.colour = /^#[0-9a-f]{6}$/i.test(body.colour) ? body.colour : '#3b82f6';
   if (body.daily_minutes !== undefined) {
     const m = body.daily_minutes === null || body.daily_minutes === '' ? null : Math.round(Number(body.daily_minutes));
@@ -332,13 +342,29 @@ function listSaves() {
 }
 
 // ---------- BIOS ----------
+/** The version and region a PS1 BIOS reports about itself ("System ROM Version 4.1 12/16/97 E"). */
+function biosInfo(buf) {
+  const m = buf.toString('latin1').match(/System ROM Version (\d+\.\d+) (\d\d\/\d\d\/\d\d) ([AEJ])/);
+  if (!m) return { version: null, date: null, region: null };
+  return { version: m[1], date: m[2], region: { A: 'America', E: 'Europe', J: 'Japan' }[m[3]] };
+}
+
+let biosCache = { key: '', list: [] };
 function listBios() {
   if (!fs.existsSync(biosDir)) return [];
-  return fs.readdirSync(biosDir).filter((f) => !f.startsWith('.')).sort().map((f) => {
+  const files = fs.readdirSync(biosDir).filter((f) => !f.startsWith('.')).sort();
+  const key = files.map((f) => f + fs.statSync(path.join(biosDir, f)).mtimeMs).join('|');
+  if (biosCache.key === key) return biosCache.list;
+  const list = files.map((f) => {
     const buf = fs.readFileSync(path.join(biosDir, f));
     const md5 = crypto.createHash('md5').update(buf).digest('hex');
-    return { name: f, size: buf.length, md5, known: KNOWN_BIOS[md5] || null };
+    const info = biosInfo(buf);
+    const known = KNOWN_BIOS[md5] || null;
+    const region = info.region || (known && /Europe/.test(known) ? 'Europe' : known && /Japan/.test(known) ? 'Japan' : known ? 'America' : null);
+    return { name: f, size: buf.length, md5, known, version: info.version, date: info.date, region };
   });
+  biosCache = { key, list };
+  return list;
 }
 
 function saveBios(tmpPath, originalName) {
@@ -347,6 +373,10 @@ function saveBios(tmpPath, originalName) {
   let name = path.basename(originalName).replace(/[^\w.-]/g, '_').toLowerCase();
   if (!name.endsWith('.bin')) name += '.bin';
   fs.mkdirSync(biosDir, { recursive: true });
+  // the same BIOS under another name is not added twice
+  const md5 = crypto.createHash('md5').update(fs.readFileSync(tmpPath)).digest('hex');
+  const same = listBios().find((b) => b.md5 === md5);
+  if (same) return { ...same, duplicate: true };
   fs.copyFileSync(tmpPath, path.join(biosDir, name));
   return listBios().find((b) => b.name === name);
 }
@@ -384,7 +414,7 @@ function deleteDevice(name) {
 
 /** Everything the console needs to know on start-up and after each heartbeat. */
 function consoleState() {
-  return { players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name) };
+  return { players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name), bios_info: listBios().map(({ name, region, version, md5 }) => ({ name, region, version, md5 })) };
 }
 
 module.exports = {
@@ -394,6 +424,6 @@ module.exports = {
   linkTag, unlinkTag, listTags, resolveTag, discsFor, coverUrl,
   startSession, tickSession, recentSessions,
   savePath, saveInfo, putSave, deleteSave, listSaves,
-  listBios, saveBios, deleteBios, biosFile, KNOWN_BIOS,
+  listBios, saveBios, deleteBios, biosFile, biosInfo, KNOWN_BIOS,
   heartbeat, listDevices, deleteDevice, consoleState,
 };
