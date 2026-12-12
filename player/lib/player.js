@@ -74,6 +74,7 @@ class Player extends EventEmitter {
     this.settings = r.settings || this.settings;
     this.vaultPlayer = r.player;
     await this.syncBios(r.bios || [], r.bios_info || []);
+    if (r.known && !['playing', 'loading', 'saving'].includes(this.state)) this.cleanUp(r.known);
     // back to the default player after a while without a disc
     if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && Date.now() - this.lastActivity > this.settings.reset_minutes * 60000) {
       const def = this.settings.default_player || null;
@@ -283,6 +284,42 @@ class Player extends EventEmitter {
     fs.mkdirSync(saves, { recursive: true });
     fs.mkdirSync(states, { recursive: true });
     return { saves, states };
+  }
+
+  /** Remove games, covers and saves from the SD card that the vault no longer has. */
+  cleanUp(known) {
+    const dumps = new Set(known.dumps || []);
+    const eds = new Set(known.editions || []);
+    const players = new Set(known.players || []);
+    const removed = [];
+    const rm = (f) => {
+      fs.rmSync(f, { recursive: true, force: true });
+      removed.push(path.basename(f));
+    };
+    const g = this.paths.games;
+    for (const f of fs.existsSync(g) ? fs.readdirSync(g) : []) {
+      let m;
+      if ((m = f.match(/^d(\d+)\.(chd|sbi)(\.part)?$/)) && !dumps.has(Number(m[1]))) rm(path.join(g, f));
+      else if ((m = f.match(/^(?:ed|cover-)(\d+)\.(m3u|img)$/)) && !eds.has(Number(m[1]))) rm(path.join(g, f));
+    }
+    const s = this.paths.saves;
+    for (const p of fs.existsSync(s) ? fs.readdirSync(s) : []) {
+      const m = p.match(/^p(\d+)$/);
+      if (!m) continue;
+      if (!players.has(Number(m[1]))) {
+        rm(path.join(s, p));
+        continue;
+      }
+      for (const sub of ['saves', 'states']) {
+        const d = path.join(s, p, sub);
+        for (const f of fs.existsSync(d) ? fs.readdirSync(d) : []) {
+          const e = f.match(/^ed(\d+)\./);
+          if (e && !eds.has(Number(e[1]))) rm(path.join(d, f));
+        }
+      }
+    }
+    if (removed.length) this.log.log('[console] removed what the vault no longer has:', removed.join(', '));
+    return removed;
   }
 
   /** Make room on the SD card by removing the games played longest ago. */

@@ -223,6 +223,15 @@ test('the whole console: tokens, discs, saves, time limits', async () => {
   await settle();
 
   watcher.stop();
+
+  // delete the game in the vault: the console clears it off its card at the next check-in
+  const chds = () => fs.readdirSync(paths.games).filter((f) => f.endsWith('.chd'));
+  assert.equal(chds().length, 1);
+  await api('DELETE', `/api/games/${(await api('GET', '/api/games'))[0].id}`);
+  await player.heartbeat();
+  assert.equal(chds().length, 0);
+  assert.ok(!fs.readdirSync(paths.games).some((f) => f.startsWith(`ed${editionId}.`)));
+  assert.ok(!fs.readdirSync(path.join(paths.saves, `p${kid.id}`, 'saves')).length);
   assert.ok(fs.statSync(screenFile).size > 10000);
   for (const kind of ['unknown', 'who', 'hello', 'loading', 'timesup', 'idle']) assert.ok(shown.includes(kind), `showed ${kind}`);
 });

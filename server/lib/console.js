@@ -414,7 +414,13 @@ function deleteDevice(name) {
 
 /** Everything the console needs to know on start-up and after each heartbeat. */
 function consoleState() {
-  return { players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name), bios_info: listBios().map(({ name, region, version, md5 }) => ({ name, region, version, md5 })) };
+  // what still exists, so consoles can clear out games and saves that were deleted in the vault
+  const known = {
+    dumps: store.all('SELECT id FROM dumps').map((r) => r.id),
+    editions: store.all('SELECT id FROM editions').map((r) => r.id),
+    players: store.all('SELECT id FROM players').map((r) => r.id),
+  };
+  return { known, players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name), bios_info: listBios().map(({ name, region, version, md5 }) => ({ name, region, version, md5 })) };
 }
 
 module.exports = {
