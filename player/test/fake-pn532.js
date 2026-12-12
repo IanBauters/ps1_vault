@@ -25,6 +25,11 @@ class FakePN532 extends EventEmitter {
     }, 1);
   }
   async write(buf) {
+    // asleep after a reset: only a wake-up preamble gets its attention
+    if (this.asleep) {
+      if (buf[0] !== 0x55) return;
+      this.asleep = false;
+    }
     // drop the wake-up preamble
     let b = Buffer.concat([this.rx, buf]);
     while (b.length && b[0] === 0x55) b = b.subarray(1);

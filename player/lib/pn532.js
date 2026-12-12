@@ -206,6 +206,17 @@ class TagWatcher extends EventEmitter {
       } catch (e) {
         this.failures = (this.failures || 0) + 1;
         if (this.failures === 3) this.emit('error', e);
+        // the reader may have reset (a power dip, a loose wire): wake it up and set it up again
+        if (this.failures % 2 === 0) {
+          try {
+            if (this.reader.t) this.reader.t.awake = false;
+            await this.reader.begin();
+            this.emit('recovered');
+            this.failures = 0;
+          } catch {
+            /* still gone: try again in a moment */
+          }
+        }
         await sleep(1000);
         continue;
       }

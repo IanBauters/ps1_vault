@@ -293,3 +293,27 @@ test('quiet boot line, Wi-Fi list parsing, QR codes', () => {
   assert.equal(wifiCode('A;B', '1234'), 'WIFI:T:WPA;S:A\\;B;P:1234;;');
   assert.match(qrSvg('hello', 100), /^<svg/);
 });
+
+test('the reader comes back after it resets', async () => {
+  const { UartTransport, PN532, TagWatcher } = require('../lib/pn532');
+  const { FakePN532 } = require('./fake-pn532');
+  const fake = new FakePN532();
+  const reader = new PN532(new UartTransport(fake));
+  await reader.begin();
+  const w = new TagWatcher(reader, { interval: 20, missesToRemove: 2 });
+  const seen = [];
+  let recovered = false;
+  w.on('tag', (u) => seen.push(u));
+  w.on('recovered', () => (recovered = true));
+  w.on('error', () => {});
+  w.start();
+  fake.uid = '04aa';
+  await until(() => seen.length === 1, 3000, 'first tag');
+  fake.uid = null;
+  await wait(200);
+  fake.asleep = true; // like a power dip
+  fake.uid = '04bb';
+  await until(() => seen.includes('04BB'), 15000, 'a tag after the reset');
+  assert.ok(recovered);
+  w.stop();
+});
