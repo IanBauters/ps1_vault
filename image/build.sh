@@ -97,7 +97,9 @@ chroot root /bin/bash -euxc '
   # a fixed machine id, so the console keeps the same address on the network with a read-only system
   rm -f /etc/machine-id && systemd-machine-id-setup
   # things that write to the system disk on a schedule: not on a read-only console
-  for u in dphys-swapfile.service apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer logrotate.timer; do systemctl disable "$u" 2>/dev/null || true; done
+  for u in dphys-swapfile.service apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer logrotate.timer rpi-eeprom-update.service rpi-resize-swap-file.service; do systemctl disable "$u" 2>/dev/null || true; done
+  # cloud-init (Raspberry Pi Imager settings) writes to the system; the console uses ps1console.txt instead
+  mkdir -p /etc/cloud && touch /etc/cloud/cloud-init.disabled
 '
 CFG=root/boot/firmware/config.txt
 cat >> "$CFG" <<'EOF'
@@ -121,7 +123,7 @@ echo "::endgroup::"
 echo "::group::Read-only system"
 # The system and boot partitions are mounted read-only, so a power cut can't damage them.
 # What changes (settings, saved Wi-Fi, games copied to the card, saves, updates) lives on /data.
-sed -i -E 's#^(PARTUUID=[^ ]+-02[[:space:]]+/[[:space:]]+ext4[[:space:]]+)([^ ]+)#\1\2,ro#' root/etc/fstab
+sed -i -E -e 's/,?x-systemd\.growfs//' -e 's#^(PARTUUID=[^ ]+-02[[:space:]]+/[[:space:]]+ext4[[:space:]]+)([^ ]+)#\1\2,ro#' root/etc/fstab
 sed -i -E 's#^(PARTUUID=[^ ]+-01[[:space:]]+/boot/firmware[[:space:]]+vfat[[:space:]]+)([^ ]+)#\1\2,ro#' root/etc/fstab
 cat >> root/etc/fstab <<'FSTAB'
 LABEL=PS1DATA /data ext4 defaults,noatime,commit=5 0 2

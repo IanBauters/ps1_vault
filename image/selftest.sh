@@ -11,7 +11,7 @@ sleep 20
   echo "failed: $(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')"
   echo "console log:"
   journalctl -b -u ps1console --no-pager -n 25 -o cat
-  echo "write test: $(touch /etc/ps1-should-fail 2>&1 >/dev/null && echo ROOT-WRITABLE || echo root-read-only)"
+  echo "write test: $(touch /etc/ps1-should-fail 2>/dev/null && echo ROOT-WRITABLE || echo root-read-only)"
   echo "data write: $(touch /data/selftest && echo ok || echo FAILED)"
   echo "SELFTEST-END"
 } > /dev/ttyAMA0 2>&1
