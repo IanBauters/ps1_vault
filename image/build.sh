@@ -197,26 +197,38 @@ cleanup
 trap - EXIT
 
 echo "::group::Self-test in an emulator"
-# boot the image once in QEMU (an emulated Pi 3): it must come up read-only, with its data partition
+# Boot a copy of the image once in QEMU and check it comes up read-only with its data partition.
+# QEMU can't run the Raspberry Pi kernel reliably, so the copy gets Debian's generic arm64 kernel;
+# everything else (systemd, mounts, the console service) is the real image.
+SELFTEST_OK=0
 if [ "${SELFTEST:-1}" = 1 ] && command -v qemu-system-aarch64 >/dev/null; then
   cp "$NAME.img" test.img
-  qemu-img resize -f raw test.img 8G >/dev/null
+  truncate -s 8G test.img
   TL="$(losetup -fP --show test.img)"
-  mkdir -p tboot && mount -o ro "${TL}p1" tboot
-  cp tboot/kernel8.img tboot/bcm2710-rpi-3-b.dtb .
-  cp tboot/initramfs8 . 2>/dev/null || true
-  TCMD="$(cat tboot/cmdline.txt) console=ttyAMA0,115200 ps1console.selftest=1"
-  umount tboot && losetup -d "$TL"
-  INITRD=""; [ -f initramfs8 ] && INITRD="-initrd initramfs8"
-  timeout 1500 qemu-system-aarch64 -M raspi3b -m 1G -smp 4 -kernel kernel8.img -dtb bcm2710-rpi-3-b.dtb $INITRD \
-    -drive file=test.img,if=sd,format=raw -append "$TCMD" -nographic -no-reboot > selftest.log 2>&1 || true
+  mkdir -p troot && mount "${TL}p2" troot && mount "${TL}p1" troot/boot/firmware
+  for m in dev dev/pts proc sys; do mount --bind "/$m" "troot/$m"; done
+  rm -f troot/etc/resolv.conf && cp /etc/resolv.conf troot/etc/resolv.conf
+  chroot troot /bin/bash -euc 'export DEBIAN_FRONTEND=noninteractive; sed -i "s/^MODULES=.*/MODULES=most/" /etc/initramfs-tools/initramfs.conf; apt-get update -qq; apt-get install -y -qq --no-install-recommends linux-image-cloud-arm64 initramfs-tools >/dev/null'
+  cp "$(ls troot/boot/vmlinuz-*cloud* | tail -1)" vmlinuz
+  cp "$(ls troot/boot/initrd.img-*cloud* | tail -1)" initrd
+  ROOTID="$(grep -o 'root=PARTUUID=[^ ]*' troot/boot/firmware/cmdline.txt)"
+  for m in dev/pts dev proc sys boot/firmware ''; do umount "troot/$m"; done
+  losetup -d "$TL"
+  timeout 1500 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 1024 -smp 2 -kernel vmlinuz -initrd initrd \
+    -drive file=test.img,if=virtio,format=raw \
+    -append "$ROOTID rootfstype=ext4 rootwait console=ttyAMA0 ps1console.selftest=1" \
+    -nographic -no-reboot > selftest.log 2>&1 || true
   sed -n '/SELFTEST-BEGIN/,/SELFTEST-END/p' selftest.log
-  if ! grep -q SELFTEST-END selftest.log; then echo "::warning::Self-test did not finish"; tail -n 120 selftest.log; fi
-  if grep -q 'write test: root-read-only' selftest.log && grep -q 'data write: ok' selftest.log && grep -q 'unit ps1console: active' selftest.log; then echo "SELFTEST PASSED"; else echo "::warning::Self-test did not pass"; fi
+  if grep -q 'write test: root-read-only' selftest.log && grep -q 'data write: ok' selftest.log && grep -q 'unit ps1console: active' selftest.log && grep -qE 'data: [^ ]+ +[1-9][0-9.]*G' selftest.log; then
+    echo "SELFTEST PASSED"; SELFTEST_OK=1
+  else
+    echo "::error::Self-test did not pass"; tail -n 150 selftest.log
+  fi
   cp selftest.log "$OUT/selftest.log" 2>/dev/null || true
-  rm -f test.img
+  rm -f test.img vmlinuz initrd
 fi
 echo "::endgroup::"
+[ "${SELFTEST:-1}" = 1 ] && [ "$SELFTEST_OK" != 1 ] && { echo "Not publishing an image that failed its self-test"; exit 1; }
 
 echo "::group::Compress"
 xz -T0 -6 -f "$NAME.img"
