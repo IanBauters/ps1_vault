@@ -179,8 +179,9 @@ sfdisk -d "$NAME.img" > parts.txt
 cat parts.txt
 sed -i -E "/img2 /s/size= *[0-9]+/size=$ROOT_SECTORS/" parts.txt
 echo "$NAME.img3 : start=$P3_START, size=$P3_SECTORS, type=83" >> parts.txt
-sfdisk --no-reread "$NAME.img" < parts.txt
+# the file has to be big enough for the new layout before the table is written
 truncate -s $(( (P3_START + P3_SECTORS) * 512 + 1024 * 1024 )) "$NAME.img"
+sfdisk --no-reread "$NAME.img" < parts.txt
 LOOP="$(losetup -fP --show "$NAME.img")"
 resize2fs "${LOOP}p2"
 mkfs.ext4 -F -L PS1DATA "${LOOP}p3"
