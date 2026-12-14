@@ -104,6 +104,10 @@ To see the console's version, network and reader on the TV while testing, edit y
 
 The console also has its own page at `http://ps1console.local` (or its IP address, shown on the TV until it's set up) for the same settings and a reader check.
 
+### Power cuts and updates
+
+The console's system and boot partitions are read-only, so pulling the plug can't damage them. Everything that changes (its settings, saved Wi-Fi, the games copied to the card, saves and console updates) lives on a separate data partition, which grows to fill the card on the first start. Console updates from the vault go to that data partition too; the newest copy runs.
+
 ### Making the discs
 
 On the vault's Console page:
