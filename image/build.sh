@@ -153,7 +153,7 @@ chroot root /bin/bash -euxc '
   file /opt/ps1console/cores/pcsx_rearmed_libretro.so || ls -l /opt/ps1console/cores
   cd /opt/ps1console && node -e "require(\"./lib/screen\").renderPng({kind:\"idle\"},640,360).then(b=>console.log(\"screen ok\", b.length))"
   node -e "require(\"/opt/ps1console/lib/player\"); require(\"/opt/ps1console/lib/pn532\"); console.log(\"modules ok\")"
-  ls /opt/ps1console/retroarch/autoconfig | head -5
+  echo "controller profiles: $(ls /opt/ps1console/retroarch/autoconfig | wc -l)"
 '
 cat "$CMD"
 echo "::endgroup::"
