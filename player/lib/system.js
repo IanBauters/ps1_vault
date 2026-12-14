@@ -23,7 +23,7 @@ function quietCmdline(line) {
 const SPLASH_UNIT = `[Unit]
 Description=PS1 console splash
 DefaultDependencies=no
-After=systemd-udevd.service
+After=systemd-udevd.service local-fs.target
 Before=sysinit.target
 
 [Service]
@@ -37,6 +37,9 @@ WantedBy=sysinit.target
 
 async function ensureSystem({ boot = '/boot/firmware', log = console } = {}) {
   if (process.getuid?.() !== 0) return { skipped: true };
+  // a read-only system was set up completely when the image was made
+  const rootRo = fs.readFileSync('/proc/mounts', 'utf8').split('\n').some((l) => l.split(' ')[1] === '/' && /(^|,)ro(,|$)/.test(l.split(' ')[3] || ''));
+  if (rootRo) return { skipped: true, readOnly: true };
   const changed = [];
   // no login prompt on the TV
   await run('systemctl', ['mask', '--now', 'getty@tty1.service', 'autovt@tty1.service']).catch(() => {});

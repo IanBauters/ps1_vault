@@ -1,0 +1,11 @@
+[Unit]
+Description=PS1 console self test
+ConditionKernelCommandLine=ps1console.selftest=1
+After=multi-user.target ps1console.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/ps1console-selftest
+
+[Install]
+WantedBy=multi-user.target

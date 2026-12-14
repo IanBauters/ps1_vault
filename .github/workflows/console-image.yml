@@ -39,10 +39,17 @@ jobs:
         with:
           node-version: 22
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y parted e2fsprogs xz-utils unzip curl zerofree
+        run: sudo apt-get update && sudo apt-get install -y parted e2fsprogs xz-utils unzip curl zerofree fdisk qemu-system-arm qemu-utils
       - name: Build the image
         id: build
         run: sudo -E env "PATH=$PATH" OUT="$GITHUB_WORKSPACE/out" GITHUB_OUTPUT="$GITHUB_OUTPUT" ./image/build.sh
+      - name: Self-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-log
+          path: out/selftest.log
+          if-no-files-found: ignore
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

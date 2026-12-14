@@ -47,6 +47,30 @@ wifi_country=BE
 reader=uart
 `;
 
+/** The boot partition is read-only on the console: open it for a moment to write, then close it again. */
+async function withBootWritable(file, fn) {
+  const dir = path.dirname(file);
+  let reopened = false;
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    const ro = fs.readFileSync('/proc/mounts', 'utf8').split('\n').some((l) => l.split(' ')[1] === dir && /(^|,)ro(,|$)/.test(l.split(' ')[3] || ''));
+    if (ro) {
+      await run('mount', ['-o', 'remount,rw', dir]);
+      reopened = true;
+    }
+  } catch {
+    /* not a mount point we manage (tests, older images) */
+  }
+  try {
+    return fn();
+  } finally {
+    if (reopened) {
+      await run('sync').catch(() => {});
+      await run('mount', ['-o', 'remount,ro', dir]).catch(() => {});
+    }
+  }
+}
+
 function parse(text) {
   const out = {};
   for (const line of String(text).split(/\r?\n/)) {
@@ -96,11 +120,13 @@ class Config {
     if (!f) {
       const dir = files.map(path.dirname).find((d) => fs.existsSync(d));
       if (dir) {
-        try {
-          fs.writeFileSync(path.join(dir, path.basename(files[0])), TEMPLATE);
-        } catch {
-          /* read-only boot partition */
-        }
+        await withBootWritable(files[0], () => {
+          try {
+            fs.writeFileSync(path.join(dir, path.basename(files[0])), TEMPLATE);
+          } catch {
+            /* read-only boot partition */
+          }
+        });
       }
       return { found: false };
     }
@@ -117,11 +143,13 @@ class Config {
     if (v.wifi_name && (v.wifi_password || !(await hasWifi()))) {
       wifiResult = await wifi(v.wifi_name, v.wifi_password || '', v.wifi_country || 'BE').catch((e) => ({ ok: false, error: e.message }));
       if (wifiResult.ok && v.wifi_password) {
-        try {
-          fs.writeFileSync(f, text.replace(/^(\s*wifi_password\s*=).*$/m, '$1'));
-        } catch {
-          /* leave it */
-        }
+        await withBootWritable(f, () => {
+          try {
+            fs.writeFileSync(f, text.replace(/^(\s*wifi_password\s*=).*$/m, '$1'));
+          } catch {
+            /* leave it */
+          }
+        });
       }
     }
     return { found: true, file: f, applied: Object.keys(changes), wifi: wifiResult };
@@ -147,11 +175,9 @@ async function applyWifi(ssid, password, country) {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
-  try {
-    await run('raspi-config', ['nonint', 'do_wifi_country', country]);
-  } catch {
-    /* not on Raspberry Pi OS */
-  }
+  // the Wi-Fi country, without writing system files (the system is read-only)
+  await run('iw', ['reg', 'set', country]).catch(() => {});
+  await run('rfkill', ['unblock', 'wifi']).catch(() => {});
   await run('nmcli', ['radio', 'wifi', 'on']).catch(() => {});
   await run('nmcli', ['connection', 'delete', 'ps1console-wifi']).catch(() => {});
   const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', '*', 'ssid', ssid, 'connection.autoconnect', 'yes'];
@@ -162,4 +188,4 @@ async function applyWifi(ssid, password, country) {
   return { ok: true };
 }
 
-module.exports = { Config, parse, DEFAULTS, TEMPLATE, DATA, applyWifi };
+module.exports = { Config, parse, DEFAULTS, TEMPLATE, DATA, applyWifi, withBootWritable };

@@ -51,7 +51,7 @@ echo "::group::Install packages"
 chroot root /bin/bash -euxc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends retroarch nodejs dnsmasq-base i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
+  apt-get install -y --no-install-recommends retroarch nodejs dnsmasq-base parted iw rfkill i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
   apt-get clean
   rm -rf /var/lib/apt/lists/*
 '
@@ -74,11 +74,16 @@ install -m 0644 "$HERE/asound.conf" root/etc/asound.conf
 chmod 0755 root/opt/ps1console/bootlog.sh
 install -m 0644 "$HERE/ps1console-log.service" root/etc/systemd/system/ps1console-log.service
 install -m 0644 "$HERE/ps1console-log.timer" root/etc/systemd/system/ps1console-log.timer
+chmod 0755 root/opt/ps1console/start.sh
+install -m 0755 "$HERE/growdata.sh" root/usr/local/sbin/ps1console-growdata
+install -m 0644 "$HERE/ps1console-growdata.service" root/etc/systemd/system/ps1console-growdata.service
+install -m 0755 "$HERE/selftest.sh" root/usr/local/sbin/ps1console-selftest
+install -m 0644 "$HERE/ps1console-selftest.service" root/etc/systemd/system/ps1console-selftest.service
 echo "::endgroup::"
 
 echo "::group::System settings"
 chroot root /bin/bash -euxc '
-  systemctl enable ps1console.service ps1console-log.timer
+  systemctl enable ps1console.service ps1console-log.timer ps1console-growdata.service ps1console-selftest.service
   # the TV shows the console, not a login prompt
   # mask, not disable: getty.target starts the tty1 login prompt even when it is disabled
   systemctl mask getty@tty1.service autovt@tty1.service
@@ -89,7 +94,10 @@ chroot root /bin/bash -euxc '
   echo ps1console > /etc/hostname
   sed -i "s/127\.0\.1\.1.*/127.0.1.1\tps1console/" /etc/hosts
   echo i2c-dev > /etc/modules-load.d/i2c.conf
-  mkdir -p /var/lib/ps1console
+  # a fixed machine id, so the console keeps the same address on the network with a read-only system
+  rm -f /etc/machine-id && systemd-machine-id-setup
+  # things that write to the system disk on a schedule: not on a read-only console
+  for u in dphys-swapfile.service apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer logrotate.timer; do systemctl disable "$u" 2>/dev/null || true; done
 '
 CFG=root/boot/firmware/config.txt
 cat >> "$CFG" <<'EOF'
@@ -110,6 +118,33 @@ node -e "process.stdout.write(require('$REPO/player/lib/config').TEMPLATE)" > ro
 echo "$VERSION" > root/opt/ps1console/IMAGE_VERSION
 echo "::endgroup::"
 
+echo "::group::Read-only system"
+# The system and boot partitions are mounted read-only, so a power cut can't damage them.
+# What changes (settings, saved Wi-Fi, games copied to the card, saves, updates) lives on /data.
+sed -i -E 's#^(PARTUUID=[^ ]+-02[[:space:]]+/[[:space:]]+ext4[[:space:]]+)([^ ]+)#\1\2,ro#' root/etc/fstab
+sed -i -E 's#^(PARTUUID=[^ ]+-01[[:space:]]+/boot/firmware[[:space:]]+vfat[[:space:]]+)([^ ]+)#\1\2,ro#' root/etc/fstab
+cat >> root/etc/fstab <<'FSTAB'
+LABEL=PS1DATA /data ext4 defaults,noatime,commit=5 0 2
+/data/nm /etc/NetworkManager/system-connections none bind,x-systemd.requires-mounts-for=/data 0 0
+tmpfs /var/log tmpfs nodev,nosuid,mode=0755,size=32m 0 0
+tmpfs /var/tmp tmpfs nodev,nosuid,mode=1777,size=32m 0 0
+tmpfs /var/lib/systemd tmpfs mode=0755,size=8m 0 0
+tmpfs /var/lib/NetworkManager tmpfs mode=0700,size=4m 0 0
+tmpfs /root tmpfs mode=0700,size=16m 0 0
+FSTAB
+cat root/etc/fstab
+[ "$(grep -c ',ro' root/etc/fstab)" -ge 2 ] || { echo "fstab not changed as expected"; exit 1; }
+mkdir -p root/data
+rm -rf root/var/lib/ps1console && ln -s /data/ps1console root/var/lib/ps1console
+mkdir -p root/etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=16M\n' > root/etc/systemd/journald.conf.d/ps1console.conf
+# the setup network sends every web address to the console's own page
+mkdir -p root/etc/NetworkManager/dnsmasq-shared.d
+echo 'address=/#/10.42.0.1' > root/etc/NetworkManager/dnsmasq-shared.d/ps1console.conf
+# the partitions are laid out here, so nothing resizes the system partition on first start
+sed -i -E -e 's/(^| )resize( |$)/ /' -e 's#(^| )init=/usr/lib/raspberrypi-sys-mods/firstboot( |$)# #' -e 's/  +/ /g' "$CMD"
+echo "::endgroup::"
+
 echo "::group::Check"
 chroot root /bin/bash -euxc '
   node --version
@@ -123,14 +158,64 @@ chroot root /bin/bash -euxc '
 cat "$CMD"
 echo "::endgroup::"
 
-mv root/etc/resolv.conf.orig root/etc/resolv.conf 2>/dev/null || rm -f root/etc/resolv.conf
-rm -f root/etc/resolv.conf.build
+rm -f root/etc/resolv.conf root/etc/resolv.conf.orig root/etc/resolv.conf.build
+ln -s ../run/NetworkManager/resolv.conf root/etc/resolv.conf
 sync
 for m in dev/pts dev proc sys boot/firmware ''; do umount "$WORK/root/$m"; done
+echo "::group::Partitions: system, then data"
+# shrink the system partition to what it holds plus some room, and add a small data partition after it;
+# the data partition grows to fill the card on the first start
+e2fsck -fy "${LOOP}p2" || true
+resize2fs -M "${LOOP}p2"
+BLOCKS=$(dumpe2fs -h "${LOOP}p2" 2>/dev/null | awk -F: '/^Block count/ {gsub(/ /,"",$2); print $2}')
+BSIZE=$(dumpe2fs -h "${LOOP}p2" 2>/dev/null | awk -F: '/^Block size/ {gsub(/ /,"",$2); print $2}')
+ROOT_BYTES=$(( BLOCKS * BSIZE + 400 * 1024 * 1024 ))
+ROOT_SECTORS=$(( (ROOT_BYTES / 512 + 8191) / 8192 * 8192 ))
+P2_START=$(partx -g -o START -n 2 "$NAME.img" | tr -d ' ')
+P3_START=$(( P2_START + ROOT_SECTORS ))
+P3_SECTORS=$(( 256 * 2048 ))
+losetup -d "$LOOP"
+sfdisk -d "$NAME.img" > parts.txt
+cat parts.txt
+sed -i -E "/img2 /s/size= *[0-9]+/size=$ROOT_SECTORS/" parts.txt
+echo "$NAME.img3 : start=$P3_START, size=$P3_SECTORS, type=83" >> parts.txt
+sfdisk --no-reread "$NAME.img" < parts.txt
+truncate -s $(( (P3_START + P3_SECTORS) * 512 + 1024 * 1024 )) "$NAME.img"
+LOOP="$(losetup -fP --show "$NAME.img")"
+resize2fs "${LOOP}p2"
+mkfs.ext4 -F -L PS1DATA "${LOOP}p3"
+mkdir -p data && mount "${LOOP}p3" data
+mkdir -p data/ps1console data/nm data/app
+chmod 700 data/nm
+umount data
+fdisk -l "$NAME.img"
+echo "::endgroup::"
 # zero the free space so the image compresses well
 zerofree -v "${LOOP}p2" || true
 cleanup
 trap - EXIT
+
+echo "::group::Self-test in an emulator"
+# boot the image once in QEMU (an emulated Pi 3): it must come up read-only, with its data partition
+if [ "${SELFTEST:-1}" = 1 ] && command -v qemu-system-aarch64 >/dev/null; then
+  cp "$NAME.img" test.img
+  qemu-img resize -f raw test.img 8G >/dev/null
+  TL="$(losetup -fP --show test.img)"
+  mkdir -p tboot && mount -o ro "${TL}p1" tboot
+  cp tboot/kernel8.img tboot/bcm2710-rpi-3-b.dtb .
+  cp tboot/initramfs8 . 2>/dev/null || true
+  TCMD="$(cat tboot/cmdline.txt) console=ttyAMA0,115200 ps1console.selftest=1"
+  umount tboot && losetup -d "$TL"
+  INITRD=""; [ -f initramfs8 ] && INITRD="-initrd initramfs8"
+  timeout 1500 qemu-system-aarch64 -M raspi3b -m 1G -smp 4 -kernel kernel8.img -dtb bcm2710-rpi-3-b.dtb $INITRD \
+    -drive file=test.img,if=sd,format=raw -append "$TCMD" -nographic -no-reboot > selftest.log 2>&1 || true
+  sed -n '/SELFTEST-BEGIN/,/SELFTEST-END/p' selftest.log
+  if ! grep -q SELFTEST-END selftest.log; then echo "::warning::Self-test did not finish"; tail -n 120 selftest.log; fi
+  if grep -q 'write test: root-read-only' selftest.log && grep -q 'data write: ok' selftest.log && grep -q 'unit ps1console: active' selftest.log; then echo "SELFTEST PASSED"; else echo "::warning::Self-test did not pass"; fi
+  cp selftest.log "$OUT/selftest.log" 2>/dev/null || true
+  rm -f test.img
+fi
+echo "::endgroup::"
 
 echo "::group::Compress"
 xz -T0 -6 -f "$NAME.img"

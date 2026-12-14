@@ -1,0 +1,14 @@
+[Unit]
+Description=Grow the console's data partition to fill the SD card
+DefaultDependencies=no
+After=systemd-udevd.service systemd-udev-settle.service
+Before=data.mount local-fs-pre.target
+Wants=local-fs-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/ps1console-growdata
+StandardOutput=journal+console
+
+[Install]
+WantedBy=local-fs-pre.target

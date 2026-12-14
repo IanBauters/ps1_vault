@@ -1,12 +1,13 @@
 [Unit]
 Description=PS1 Vault console
-After=network.target sound.target systemd-udevd.service
+After=network.target sound.target systemd-udevd.service data.mount
+RequiresMountsFor=/data
 Wants=network.target
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/ps1console
-ExecStart=/usr/bin/node /opt/ps1console/index.js
+ExecStart=/bin/sh /opt/ps1console/start.sh
 Restart=always
 RestartSec=3
 Environment=NODE_ENV=production

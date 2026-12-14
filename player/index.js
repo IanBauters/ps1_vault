@@ -124,15 +124,27 @@ async function main() {
 async function selfUpdate(vault, version, state) {
   state.updating = true;
   console.log(`[console] updating to ${version}`);
+  // on a read-only system the update goes to the data partition; start.sh runs the newest copy
+  const target = process.env.PS1CONSOLE_APP_DIR || APP_DIR;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps1console-'));
   const tgz = path.join(tmp, 'player.tgz');
+  const fresh = target + '.new';
   try {
     await vault.download('/api/console/player.tgz', tgz);
+    fs.rmSync(fresh, { recursive: true, force: true });
+    fs.mkdirSync(fresh, { recursive: true });
     await new Promise((resolve, reject) => {
-      const p = spawn('tar', ['-xzf', tgz, '-C', APP_DIR]);
+      const p = spawn('tar', ['-xzf', tgz, '-C', target === APP_DIR ? APP_DIR : fresh]);
       p.on('exit', (c) => (c === 0 ? resolve() : reject(new Error('tar failed'))));
       p.on('error', reject);
     });
+    if (target !== APP_DIR) {
+      // swap in the whole new copy at once
+      fs.rmSync(target + '.old', { recursive: true, force: true });
+      if (fs.existsSync(target)) fs.renameSync(target, target + '.old');
+      fs.renameSync(fresh, target);
+      fs.rmSync(target + '.old', { recursive: true, force: true });
+    } else fs.rmSync(fresh, { recursive: true, force: true });
     console.log('[console] updated, restarting');
     process.exit(0); // systemd starts the new version
   } catch (e) {
