@@ -439,6 +439,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .dev .tx { flex: 1; min-width: 0; }
 .dev .tx b { display: block; font-size: 14px; }
 .dev .tx span { font-size: 12.5px; color: var(--muted); }
+.dev .tx span.warnline { display: block; margin-top: 3px; color: var(--warn, #b45309); font-weight: 600; }
 .drow { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
 .drow + .drow { border-top: 1px solid var(--line); }
 .drow .ic { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; flex: none; background: var(--tile); }
@@ -854,12 +855,23 @@ const Views = {
         default: return `Waiting for a disc · ${esc(name)} is up`;
       }
     };
+    // the Pi reports its own power problems; a dip is the usual reason for a sudden restart
+    const powerNote = (h) => {
+      if (!h) return '';
+      const t = (ms) => ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      const notes = [];
+      if (h.power === 'low') notes.push('Low voltage right now: the power supply or cable can’t keep up');
+      else if (h.power === 'dipped') notes.push(`The voltage dropped${h.last_low ? ` at ${t(h.last_low)}` : ''}: check the power supply and cable`);
+      else if (h.power === 'hot') notes.push('The Pi is too hot and slowing down');
+      if (h.previous_end === 'sudden') notes.push(`It restarted after a power cut or freeze${h.previous_alive ? ` around ${t(h.previous_alive)}` : ''}`);
+      return notes.length ? `<span class="warnline">${notes.map(esc).join(' · ')}</span>` : '';
+    };
     const outdated = (d) => o.player.version && d.version && d.version !== o.player.version;
     const devices = o.devices.length ? o.devices.map(d => {
       const st = d.status || {};
       const cover = d.online && (st.state === 'playing' || st.state === 'loading') ? o.tags.games.find(t => t.edition_id === st.edition?.id)?.cover : null;
       return `<div class="dev"><div class="art">${cover ? `<img src="${esc(cover)}" alt="">` : ic('pad')}</div>
-        <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span></div>
+        <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span>${d.online ? powerNote(st.health) : ''}</div>
         ${d.online ? (outdated(d) ? '<span class="pill warn">Updating</span>' : '<span class="pill good">Online</span>') : '<span class="pill grey">Offline</span>'}
         ${d.online ? '' : `<button class="ibtn" data-act="del-device" data-name="${esc(d.name)}" title="Forget this console" aria-label="Forget">${ic('trash')}</button>`}</div>`;
     }).join('') : `<p>No console has checked in yet. To set one up:</p>

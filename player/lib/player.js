@@ -6,6 +6,8 @@ const { EventEmitter } = require('events');
 const { sha1File } = require('./vault');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a steady clock: the Pi's wall clock can jump when the internet time comes in, play time must not
+const mono = () => performance.now();
 
 /** Europe, America or Japan, from the edition's region or its serial. */
 function gameRegion(e = {}) {
@@ -36,7 +38,7 @@ class Player extends EventEmitter {
     this.settings = { default_player: null, reset_minutes: 10 };
     this.game = null; // { uid, edition, session, startedAt, counted }
     this.disc = null; // uid currently on the reader
-    this.lastActivity = Date.now();
+    this.lastActivity = mono();
     this.lastTag = null;
     this.message = '';
     this.queue = Promise.resolve();
@@ -60,6 +62,7 @@ class Player extends EventEmitter {
       progress: this.progress ?? null,
       message: this.message || null,
       last_tag: this.lastTag,
+      health: this.health ? this.health() : null,
     };
   }
 
@@ -76,7 +79,7 @@ class Player extends EventEmitter {
     await this.syncBios(r.bios || [], r.bios_info || []);
     if (r.known && !['playing', 'loading', 'saving'].includes(this.state)) this.cleanUp(r.known);
     // back to the default player after a while without a disc
-    if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && Date.now() - this.lastActivity > this.settings.reset_minutes * 60000) {
+    if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && mono() - this.lastActivity > this.settings.reset_minutes * 60000) {
       const def = this.settings.default_player || null;
       if (this.who !== def) {
         this.who = def;
@@ -136,12 +139,12 @@ class Player extends EventEmitter {
   onTag(uid) {
     this.disc = uid;
     this.lastTag = uid;
-    this.lastActivity = Date.now();
+    this.lastActivity = mono();
     return this.serial(() => this.handleTag(uid));
   }
   onRemoved(uid) {
     if (this.disc === uid) this.disc = null;
-    this.lastActivity = Date.now();
+    this.lastActivity = mono();
     return this.serial(() => this.handleRemoved(uid));
   }
 
@@ -220,7 +223,7 @@ class Player extends EventEmitter {
       if (!fs.existsSync(f) || fs.statSync(f).size !== d.size) {
         this.freeSpace(d.size);
         await this.vault.download(`/api/console/chd/${d.dump_id}`, f, (p) => {
-          const now = Date.now();
+          const now = mono();
           if (now - (this.lastDraw || 0) > 700) {
             this.lastDraw = now;
             loading(discs.length > 1 ? `Copying disc ${i + 1} of ${discs.length}…` : 'Copying the game to the console…', (i + p) / discs.length);
@@ -266,7 +269,7 @@ class Player extends EventEmitter {
     }
     this.state = 'playing';
     this.progress = null;
-    this.game.startedAt = Date.now();
+    this.game.startedAt = mono();
     this.armTimers();
     this.heartbeat().catch(() => {});
     if (this.disc !== uid) return this.stopGame('lifted');
@@ -363,7 +366,7 @@ class Player extends EventEmitter {
   }
   uncounted() {
     const g = this.game;
-    return g?.startedAt ? Math.floor((Date.now() - g.startedAt) / 1000) - g.counted : 0;
+    return g?.startedAt ? Math.floor((mono() - g.startedAt) / 1000) - g.counted : 0;
   }
   /** Report the play time so far; stop when the time is up. */
   async tick() {

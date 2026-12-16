@@ -15,6 +15,7 @@ const network = require('./lib/network');
 const { wifiCode } = require('./lib/qr');
 const { ensureSystem } = require('./lib/system');
 const { applyWifi } = require('./lib/config');
+const { Health } = require('./lib/health');
 
 const VERSION = require('./package.json').version;
 const APP_DIR = __dirname;
@@ -33,6 +34,12 @@ async function main() {
   screen.splashFile = path.join(cfg.dir, 'splash.fb');
   // a calm picture straight away, while the rest starts
   if (screen.target === 'fb') await screen.show({ kind: 'boot' });
+  // clock, power and how the previous start ended; kept on the data partition
+  const health = new Health({ dir: path.join(cfg.dir, 'health') });
+  if (process.env.PS1CONSOLE_HEALTH !== 'off') await health.start().catch((e) => console.warn('[health]', e.message));
+  const stopCleanly = () => { health.stop(); process.exit(0); };
+  process.on('SIGTERM', stopCleanly);
+  process.on('SIGINT', stopCleanly);
   await ensureSystem().catch((e) => console.warn('[system]', e.message));
   const boot = await cfg.applyBootFile().catch((e) => ({ error: e.message }));
   console.log(`[console] PS1 Vault console ${VERSION}`, boot);
@@ -41,7 +48,13 @@ async function main() {
   const emulator = new Emulator({ retroarch: cfg.get('retroarch'), core: cfg.get('core'), configDir: paths.retroarch, systemDir: paths.system, assetsDir: cfg.get('assets') });
   const player = new Player({ vault, emulator, screen, paths, version: VERSION, cacheGb: Number(cfg.get('cache_gb')) || 0 });
   const state = { reader: null, readerError: null, vaultError: null, lastHeartbeat: null, updating: false, hotspot: null, networks: [] };
-  player.debugInfo = () => [`${cfg.get('console_name')} · console ${VERSION}`, `${network.onlineAddress() || 'no network'} · ${state.reader || state.readerError || 'no reader'}`].join('\n');
+  state.health = health;
+  player.health = () => health.summary();
+  player.debugInfo = () => {
+    const h = health.summary();
+    const power = { low: 'LOW VOLTAGE now', dipped: 'low voltage seen', hot: 'too hot' }[h.power];
+    return [`${cfg.get('console_name')} · console ${VERSION}`, `${network.onlineAddress() || 'no network'} · ${state.reader || state.readerError || 'no reader'}`, power ? `Power: ${power}` : null].filter(Boolean).join('\n');
+  };
 
   // no network: the console starts its own, and the phone tells it which Wi-Fi to use
   state.enterHotspot = async (message) => {
@@ -146,6 +159,7 @@ async function selfUpdate(vault, version, state) {
       fs.rmSync(target + '.old', { recursive: true, force: true });
     } else fs.rmSync(fresh, { recursive: true, force: true });
     console.log('[console] updated, restarting');
+    state.health?.stop();
     process.exit(0); // systemd starts the new version
   } catch (e) {
     console.warn('[console] update failed:', e.message);
@@ -172,6 +186,7 @@ button{margin-top:16px;border:0;border-radius:99px;padding:12px 24px;background:
 <body><main><h1>${hot ? 'Set up your console' : esc(cfg.get('console_name'))}</h1>${msg ? `<p class="msg">${esc(msg)}</p>` : ''}
 ${hot ? '' : `<div class="p"><h2>Status</h2>
 ${row('Vault', cfg.ready ? (state.vaultError ? `<span class="bad">${esc(state.vaultError)}</span>` : state.lastHeartbeat ? '<span class="ok">Connected</span>' : 'Connecting…') : '<span class="bad">Not set up</span>')}
+${(() => { const h = state.health?.summary() || {}; const w = { ok: '<span class="ok">Fine</span>', low: '<span class="bad">Low voltage right now</span>', dipped: '<span class="bad">Low voltage was seen</span>', hot: '<span class="bad">Too hot</span>' }[h.power]; return w ? row('Power', w) : ''; })()}
 ${row('NFC reader', state.reader ? `<span class="ok">${esc(state.reader)}</span>` : `<span class="bad">${esc(state.readerError || 'Looking for it…')}</span>`)}
 ${row('Last tag read', st.last_tag ? `<span style="font-family:monospace">${esc(st.last_tag)}</span>` : '—')}
 ${row('Now', esc(st.state) + (st.player ? ` · ${esc(st.player.name)}` : '') + (st.edition ? ` · ${esc(st.edition.title)}` : ''))}

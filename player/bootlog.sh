@@ -8,6 +8,11 @@ if findmnt -no OPTIONS "$BOOT" 2>/dev/null | grep -qE '(^|,)ro(,|$)'; then mount
 {
   echo "PS1 console log, written $(date)"
   echo "Software: $(cat /opt/ps1console/package.json 2>/dev/null | grep '"version"')"
+  [ -f /data/app/package.json ] && echo "Updated to: $(grep '"version"' /data/app/package.json)"
+  echo
+  echo "== Health"
+  cat /var/lib/ps1console/health/health.txt 2>&1
+  vcgencmd get_throttled 2>&1
   echo
   echo "== Storage"
   findmnt -no SOURCE,OPTIONS / 2>&1
