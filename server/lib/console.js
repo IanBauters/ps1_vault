@@ -242,7 +242,8 @@ function coverUrl(editionId) {
     "SELECT * FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY CASE source WHEN 'own' THEN 0 ELSE 1 END, id LIMIT 1",
     editionId
   );
-  return s ? `/media/scans/${editionId}/${s.file}` : null;
+  // the scan's id in the address: a new picture gets a new address, so consoles fetch it again
+  return s ? `/media/scans/${editionId}/${s.file}?v=${s.id}` : null;
 }
 
 /** What the console should do with a tag it just read. */

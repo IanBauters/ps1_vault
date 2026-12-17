@@ -326,3 +326,23 @@ test('the reader comes back after it resets', async () => {
   assert.ok(recovered);
   w.stop();
 });
+
+test('a new cover in the vault replaces the one on the console', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-'));
+  const fetched = [];
+  const vault = { async download(url, dest) { fetched.push(url); fs.writeFileSync(dest, url); return true; } };
+  const { Player } = require('../lib/player');
+  const p = new Player({ vault, emulator: { on() {} }, screen: {}, paths: { games: dir }, version: '0', log: { log() {}, warn() {} } });
+  const ed = { id: 7, cover: '/media/scans/7/web.jpg?v=1' };
+  assert.strictEqual(String(await p.coverFor(ed)), ed.cover);
+  await p.coverFor(ed);
+  assert.strictEqual(fetched.length, 1, 'same picture: not fetched again');
+  ed.cover = '/media/scans/7/own.jpg?v=9';
+  assert.strictEqual(String(await p.coverFor(ed)), ed.cover);
+  assert.strictEqual(fetched.length, 2);
+  // the vault can't be reached: keep the picture it had
+  const old = ed.cover;
+  ed.cover = '/media/scans/7/newer.jpg?v=10';
+  vault.download = async () => { throw new Error('offline'); };
+  assert.strictEqual(String(await p.coverFor(ed)), old);
+});

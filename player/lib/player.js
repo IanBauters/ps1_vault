@@ -179,21 +179,29 @@ class Player extends EventEmitter {
     if (['unknown', 'notready', 'who', 'error', 'stopped'].includes(this.state) || (this.state === 'timesup' && !this.game)) return this.showIdle();
   }
 
+  /** The game's cover, kept on the SD card; fetched again when the vault has a newer picture. */
+  async coverFor(ed) {
+    if (!ed.cover) return null;
+    const f = path.join(this.paths.games, `cover-${ed.id}.img`);
+    const src = f.replace(/\.img$/, '.src');
+    const had = fs.existsSync(f) ? (fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '') : null;
+    // a new picture in the vault (your own scan, say) has a new address: fetch it again
+    if (had !== ed.cover) {
+      try {
+        if (await this.vault.download(ed.cover, f)) fs.writeFileSync(src, ed.cover);
+      } catch {
+        /* keep the picture it had */
+      }
+    }
+    try { return fs.readFileSync(f); } catch { return null; }
+  }
+
   async startGame(uid, r) {
     const ed = r.edition;
     const player = this.playerById(this.who);
     this.state = 'loading';
     this.progress = null;
-    let cover = null;
-    if (ed.cover) {
-      const f = path.join(this.paths.games, `cover-${ed.id}.img`);
-      try {
-        if (!fs.existsSync(f)) await this.vault.download(ed.cover, f);
-        cover = fs.readFileSync(f);
-      } catch {
-        /* no cover then */
-      }
-    }
+    const cover = await this.coverFor(ed);
     const loading = (line, progress) => {
       this.progress = progress;
       return this.show({ kind: 'loading', title: ed.title, cover, line, progress });
@@ -303,7 +311,7 @@ class Player extends EventEmitter {
     for (const f of fs.existsSync(g) ? fs.readdirSync(g) : []) {
       let m;
       if ((m = f.match(/^d(\d+)\.(chd|sbi)(\.part)?$/)) && !dumps.has(Number(m[1]))) rm(path.join(g, f));
-      else if ((m = f.match(/^(?:ed|cover-)(\d+)\.(m3u|img)$/)) && !eds.has(Number(m[1]))) rm(path.join(g, f));
+      else if ((m = f.match(/^(?:ed|cover-)(\d+)\.(m3u|img|src)$/)) && !eds.has(Number(m[1]))) rm(path.join(g, f));
     }
     const s = this.paths.saves;
     for (const p of fs.existsSync(s) ? fs.readdirSync(s) : []) {
