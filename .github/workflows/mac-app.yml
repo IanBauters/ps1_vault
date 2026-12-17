@@ -1,0 +1,74 @@
+name: Mac disc tool
+
+on:
+  push:
+    branches: [main]
+    paths: ['mac/**', '.github/workflows/mac-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app
+        run: swift build -c release --package-path mac --arch arm64
+
+      - name: redumper (ripping)
+        run: |
+          mkdir -p dl tools
+          gh release download -R superg/redumper --pattern '*macos-arm64*' -D dl
+          ls -la dl
+          cd dl && for f in *; do case "$f" in *.zip) unzip -q "$f";; *.tar.gz|*.tgz) tar -xzf "$f";; *.tar.xz) tar -xJf "$f";; esac; done; cd ..
+          src=$(dirname "$(find dl -type f -name redumper -perm -u+x | head -1)")/..
+          mkdir -p tools/redumper
+          cp -R "$src/bin" tools/redumper/
+          [ -d "$src/lib" ] && cp -R "$src/lib" tools/redumper/ || true
+          find dl -iname 'LICENSE*' -maxdepth 3 -exec cp {} tools/redumper/LICENSE.txt \; || true
+          xattr -cr tools/redumper
+          tools/redumper/bin/redumper --version || tools/redumper/bin/redumper --help | head -5
+
+      - name: cdrdao (burning)
+        run: |
+          brew install cdrdao dylibbundler
+          mkdir -p tools/cdrdao/bin tools/cdrdao/lib
+          cp "$(brew --prefix)/bin/cdrdao" tools/cdrdao/bin/
+          chmod u+w tools/cdrdao/bin/cdrdao
+          dylibbundler -od -b -x tools/cdrdao/bin/cdrdao -d tools/cdrdao/lib -p @executable_path/../lib/ || true
+          cp "$(brew --prefix cdrdao)"/COPYING tools/cdrdao/LICENSE.txt 2>/dev/null || true
+          otool -L tools/cdrdao/bin/cdrdao
+          tools/cdrdao/bin/cdrdao 2>&1 | head -3 || true
+
+      - name: Put the app together
+        run: |
+          V=$(cat mac/VERSION)
+          APP="out/root/PS1 Disc Tool.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp mac/.build/arm64-apple-macosx/release/DiscTool "$APP/Contents/MacOS/"
+          sed "s/__VERSION__/$V/g" mac/Info.plist > "$APP/Contents/Info.plist"
+          cp -R tools "$APP/Contents/Resources/"
+          # sign everything inside first, then the app (ad hoc: no Apple account needed)
+          find "$APP/Contents/Resources/tools" -type f \( -perm -u+x -o -name '*.dylib' \) -exec codesign --force --sign - {} \;
+          codesign --force --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          # smoke test: the bundled tools start from inside the app
+          "$APP/Contents/Resources/tools/redumper/bin/redumper" --version || true
+          "$APP/Contents/Resources/tools/cdrdao/bin/cdrdao" 2>&1 | head -2 || true
+          pkgbuild --root out/root --install-location /Applications --identifier be.ianbauters.ps1disctool --version "$V" "out/PS1-Disc-Tool.pkg"
+          (cd out/root && ditto -c -k --keepParent "PS1 Disc Tool.app" ../PS1-Disc-Tool.zip)
+          ls -la out
+
+      - name: Publish
+        run: |
+          V=$(cat mac/VERSION)
+          TAG="mac-v$V"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "PS1 Disc Tool $V" --notes "Mac app to rip PS1 discs and burn backups. Test version." --latest=false --prerelease
+          fi
+          gh release upload "$TAG" out/PS1-Disc-Tool.pkg out/PS1-Disc-Tool.zip --clobber

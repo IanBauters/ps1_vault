@@ -1,0 +1,294 @@
+// What the app does: rip a PS1 disc with redumper, burn a bin/cue with cdrdao, and keep a report.
+import Foundation
+import AppKit
+import CryptoKit
+
+struct Track: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+    let size: Int64
+    let sha1: String
+}
+
+enum JobKind: String { case rip = "Rip", burn = "Burn", check = "Check" }
+
+@MainActor
+final class Model: ObservableObject {
+    @Published var drive: DriveInfo?
+    @Published var log: [String] = []
+    @Published var progress = ""          // the last progress line from the tool
+    @Published var running: JobKind?
+    @Published var outcome: String?       // one line: what came out of it
+    @Published var outcomeGood = true
+    @Published var tracks: [Track] = []
+    @Published var findings: [String] = [] // offset, errors, protection: the lines that matter
+
+    // rip settings
+    @Published var ripName = "PS1 disc"
+    @Published var ripFolder: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("PS1 Rips")
+
+    // burn settings
+    @Published var cueFile: URL?
+    @Published var speed = 8
+    @Published var simulate = false
+    @Published var checkAfter = true
+
+    private var run: ToolRun?
+    private var timer: Timer?
+    private var burnedFrom: [Track] = []
+
+    init() {
+        refreshDrive()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshDrive() }
+        }
+    }
+
+    func refreshDrive() {
+        guard running == nil else { return }
+        let d = DriveInfo.current()
+        if d != drive { drive = d }
+    }
+
+    private func say(_ line: String) {
+        // redumper redraws its progress on one line: keep that apart from the log
+        if line.contains("%") && (line.contains("LBA") || line.contains("progress") || line.contains("/")) && line.count < 160 {
+            progress = line.trimmingCharacters(in: .whitespaces)
+            return
+        }
+        log.append(line)
+        if log.count > 5000 { log.removeFirst(log.count - 5000) }
+    }
+
+    // MARK: rip
+
+    var canRip: Bool { running == nil && drive?.bsdName != nil && !(drive?.blank ?? true) }
+
+    func rip() {
+        guard let disk = drive?.bsdName, let redumper = Tools.url("redumper") else {
+            fail("redumper is missing from the app")
+            return
+        }
+        start(.rip)
+        let name = safeName(ripName)
+        let dir = ripFolder.appendingPathComponent(name)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        say("Ripping \(drive?.name ?? "") \(disk) to \(dir.path)")
+        // the disc is mounted by macOS; redumper needs the drive to itself
+        say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
+        let args = ["cd", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--retries=20", "--verbose"]
+        say("redumper " + args.joined(separator: " "))
+        launch(redumper, args) { [weak self] code in
+            guard let self else { return }
+            self.readRedumperLog(dir.appendingPathComponent("\(name).log"))
+            if code == 0 {
+                self.finish(true, "Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(dir.path)")
+            } else {
+                self.finish(false, "redumper stopped with code \(code). The report has the details.")
+            }
+        }
+    }
+
+    /// The hashes per track and the lines that tell how good the rip is.
+    private func readRedumperLog(_ url: URL) {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            say("(no redumper log at \(url.path))")
+            return
+        }
+        tracks = parseRoms(text)
+        let keys = ["offset", "error", "libcrypt", "protection", "sbi", "c2", "skip", "mismatch", "redump", "audio", "pregap", "warning"]
+        findings = text.split(separator: "\n").map(String.init).filter { l in
+            let low = l.lowercased()
+            return !l.contains("<rom") && keys.contains { low.contains($0) }
+        }
+        let uniq = NSOrderedSet(array: findings).array as? [String] ?? findings
+        findings = Array(uniq.prefix(60))
+    }
+
+    private func parseRoms(_ text: String) -> [Track] {
+        // <rom name="Game (Track 1).bin" size="123" crc="…" md5="…" sha1="…" />
+        let re = try! NSRegularExpression(pattern: #"<rom name="([^"]+)" size="(\d+)"[^>]*sha1="([0-9a-fA-F]{40})""#)
+        var out: [Track] = []
+        for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let n = Range(m.range(at: 1), in: text), let s = Range(m.range(at: 2), in: text), let h = Range(m.range(at: 3), in: text) else { continue }
+            let t = Track(name: String(text[n]), size: Int64(text[s]) ?? 0, sha1: String(text[h]).lowercased())
+            if !out.contains(where: { $0.name == t.name && $0.sha1 == t.sha1 }) { out.append(t) }
+        }
+        return out
+    }
+
+    // MARK: burn
+
+    var canBurn: Bool { running == nil && cueFile != nil && (drive?.blank ?? false) }
+
+    func chooseCue() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "cue")!]
+        panel.message = "Choose the .cue file of the game to burn"
+        if panel.runModal() == .OK { cueFile = panel.url }
+    }
+
+    func chooseRipFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.message = "Where should rips go?"
+        if panel.runModal() == .OK, let u = panel.url { ripFolder = u }
+    }
+
+    func burn() {
+        guard let cue = cueFile, let cdrdao = Tools.url("cdrdao") else {
+            fail("cdrdao is missing from the app")
+            return
+        }
+        start(.burn)
+        // cdrdao names the drive by its IOKit service on macOS, e.g. IODVDServices
+        let scan = Tools.capture(cdrdao.path, ["scanbus"])
+        say(scan.trimmingCharacters(in: .whitespacesAndNewlines))
+        let device = scan.split(separator: "\n").map(String.init).first(where: { $0.contains("IO") && $0.contains(":") })?
+            .split(separator: ":").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? "IODVDServices"
+        burnedFrom = hashSourceTracks(cue)
+        var args = [simulate ? "simulate" : "write", "--device", device, "--driver", "generic-mmc-raw", "-n", "-v", "2"]
+        if speed > 0 { args += ["--speed", String(speed)] }
+        if !simulate && !checkAfter { args.append("--eject") }
+        args.append(cue.lastPathComponent)
+        say("cdrdao " + args.joined(separator: " "))
+        launch(cdrdao, args, in: cue.deletingLastPathComponent()) { [weak self] code in
+            guard let self else { return }
+            if code != 0 { return self.finish(false, "cdrdao stopped with code \(code). The report has the details.") }
+            if self.simulate { return self.finish(true, "Test burn went fine. Untick Test only to burn for real.") }
+            if self.checkAfter { self.checkBurn() } else { self.finish(true, "Burned.") }
+        }
+    }
+
+    /// The source tracks' hashes, for comparing with the burned disc (only for one .bin per track).
+    private func hashSourceTracks(_ cue: URL) -> [Track] {
+        guard let text = try? String(contentsOf: cue, encoding: .utf8) else { return [] }
+        let re = try! NSRegularExpression(pattern: #"FILE\s+"([^"]+)"\s+BINARY"#)
+        let files = re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m -> String? in
+            Range(m.range(at: 1), in: text).map { String(text[$0]) }
+        }
+        return files.compactMap { f in
+            let u = cue.deletingLastPathComponent().appendingPathComponent(f)
+            guard let h = sha1(of: u) else { return nil }
+            let size = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int64) ?? 0
+            return Track(name: f, size: size, sha1: h)
+        }
+    }
+
+    /// Reads the fresh CD-R back and compares it with the files it came from.
+    private func checkBurn() {
+        guard let redumper = Tools.url("redumper") else { return finish(true, "Burned. (No check: redumper missing.)") }
+        running = .check
+        say("Reading the burned disc back to check it…")
+        // give macOS a moment to see the new disc
+        Task { @MainActor [self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            refreshDriveForced()
+            guard let disk = drive?.bsdName else { return finish(true, "Burned. The check couldn't find the disc; check it by ripping it.") }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("disctool-check-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
+            launch(redumper, ["cd", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=check", "--retries=5"]) { [weak self] _ in
+                guard let self else { return }
+                let got = (try? String(contentsOf: dir.appendingPathComponent("check.log"), encoding: .utf8)).map(self.parseRoms) ?? []
+                try? FileManager.default.removeItem(at: dir)
+                self.tracks = got
+                if self.burnedFrom.isEmpty || got.isEmpty {
+                    return self.finish(true, "Burned. The check couldn't compare (\(got.count) tracks read). The report has the details.")
+                }
+                let same = Set(self.burnedFrom.map(\.sha1)) == Set(got.map(\.sha1))
+                if same { self.finish(true, "Burned and checked: the disc matches the files exactly.") }
+                else {
+                    self.findings = ["Source: " + self.burnedFrom.map { "\($0.name) \($0.sha1)" }.joined(separator: " · "),
+                                     "Disc: " + got.map { "\($0.name) \($0.sha1)" }.joined(separator: " · ")]
+                    self.finish(false, "Burned, but the disc doesn't match the files exactly. The report has both.")
+                }
+                Tools.capture("/usr/bin/drutil", ["eject"])
+            }
+        }
+    }
+
+    private func refreshDriveForced() {
+        drive = DriveInfo.current()
+    }
+
+    // MARK: running
+
+    private func start(_ kind: JobKind) {
+        running = kind
+        outcome = nil
+        progress = ""
+        tracks = []
+        findings = []
+        log.append("")
+        log.append("=== \(kind.rawValue) · \(Date().formatted(date: .abbreviated, time: .standard)) ===")
+    }
+
+    private func launch(_ tool: URL, _ args: [String], in dir: URL? = nil, done: @escaping (Int32) -> Void) {
+        let r = ToolRun(tool: tool, arguments: args, workingDirectory: dir) { [weak self] line in self?.say(line) }
+        run = r
+        do { try r.start(done: done) } catch { fail("Couldn't start \(tool.lastPathComponent): \(error.localizedDescription)") }
+    }
+
+    func stop() {
+        run?.stop()
+        say("Stopped by you.")
+    }
+
+    private func finish(_ good: Bool, _ text: String) {
+        running = nil
+        outcome = text
+        outcomeGood = good
+        progress = ""
+        say(text)
+    }
+
+    private func fail(_ text: String) {
+        running = nil
+        outcome = text
+        outcomeGood = false
+        say(text)
+    }
+
+    // MARK: report
+
+    var report: String {
+        var r = ["PS1 Disc Tool report, \(Date().formatted(date: .complete, time: .standard))",
+                 "App \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+                 "Drive: \(drive.map { "\($0.name) (firmware \($0.revision)), disc: \($0.discType.isEmpty ? "none" : $0.discType)\($0.blank ? ", blank" : "")" } ?? "none found")",
+                 "User is admin: \(Tools.capture("/usr/bin/id", ["-Gn"]).split(separator: " ").contains("admin") ? "yes" : "no")",
+                 ""]
+        if let outcome { r += ["Outcome: \(outcome)", ""] }
+        if !tracks.isEmpty { r += ["Tracks:"] + tracks.map { "  \($0.name)  \($0.size) bytes  sha1 \($0.sha1)" } + [""] }
+        if !findings.isEmpty { r += ["Worth noting:"] + findings.map { "  " + $0 } + [""] }
+        r += ["Full log:"] + log
+        return r.joined(separator: "\n")
+    }
+
+    func saveReport() {
+        let desk = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        let f = desk.appendingPathComponent("PS1 Disc Tool report.txt")
+        try? report.write(to: f, atomically: true, encoding: .utf8)
+        NSWorkspace.shared.activateFileViewerSelecting([f])
+    }
+
+    func copyReport() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
+    }
+
+    private func safeName(_ s: String) -> String {
+        let cleaned = s.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "PS1 disc" : cleaned
+    }
+
+    private func sha1(of url: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        var hasher = Insecure.SHA1()
+        while let chunk = try? h.read(upToCount: 4 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
