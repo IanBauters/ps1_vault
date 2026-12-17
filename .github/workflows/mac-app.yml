@@ -82,3 +82,8 @@ jobs:
             gh release create "$TAG" --title "PS1 Disc Tool $V" --notes "Mac app to rip PS1 discs and burn backups. Test version." --latest=false --prerelease
           fi
           gh release upload "$TAG" out/PS1-Disc-Tool.pkg out/PS1-Disc-Tool.zip --clobber
+          # a fixed address for the newest version, used by the vault's Import page
+          if ! gh release view mac >/dev/null 2>&1; then
+            gh release create mac --title "PS1 Disc Tool (newest)" --notes "Always the newest PS1 Disc Tool for Mac." --latest=false --prerelease
+          fi
+          gh release upload mac out/PS1-Disc-Tool.pkg out/PS1-Disc-Tool.zip --clobber

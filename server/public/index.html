@@ -145,6 +145,8 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .dgrid > .panel + .panel { margin-top: 0; }
 aside > .panel:first-child { margin-top: 0; }
 aside > .panel + .panel { margin-top: 20px; }
+/* a hidden panel at the top (Uploading, when nothing uploads) mustn't push the rest down */
+aside > .panel[hidden]:first-child + .panel { margin-top: 0; }
 .panel-h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
 .panel-h h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .lrow { display: flex; align-items: center; gap: 12px; padding: 9px 0; cursor: pointer; }
@@ -823,6 +825,10 @@ const Views = {
       <aside>
         <div class="panel" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
         <div class="panel"><div class="panel-h"><h3>Recent imports</h3></div><div id="jobsBox">${jobsHTML(S.jobs.filter(j => j.kind === 'import'))}</div></div>
+        <div class="panel"><div class="panel-h"><h3>Rip on your Mac</h3></div>
+          <p class="hint" style="margin:-6px 0 12px">PS1 Disc Tool rips discs exactly, with the drive's offset corrected, and burns backups. Then drop the rip's folder here.</p>
+          <a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/mac/PS1-Disc-Tool.pkg">${ic('download')} Download for Mac</a>
+          <p class="hint" style="margin:10px 0 0">The first time, macOS blocks it: open System Settings → Privacy &amp; Security and press Open Anyway.</p></div>
       </aside>
     </div>`;
   },
