@@ -45,7 +45,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=13.0 CFLAGS="-mmacosx-version-min=13.0" CXXFLAGS="-mmacosx-version-min=13.0" LDFLAGS="-mmacosx-version-min=13.0"
           [ -x configure ] || autoreconf -fi
           am_cv_func_iconv_works=yes ./configure --without-lame --without-ogg-support --without-mp3-support --without-xdao --without-gcdmaster --disable-dependency-tracking
-          make -j4 -C trackdb && make -j4 -C dao
+          make -j4
           cd ..
           mkdir -p tools/cdrdao/bin
           cp build-cdrdao/dao/cdrdao tools/cdrdao/bin/
