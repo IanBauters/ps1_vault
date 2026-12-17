@@ -76,7 +76,7 @@ final class Model: ObservableObject {
         say("Ripping \(drive?.name ?? "") \(disk) to \(dir.path)")
         // the disc is mounted by macOS; redumper needs the drive to itself
         say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
-        let args = ["cd", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--retries=20", "--verbose"]
+        let args = ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--retries=20", "--overwrite", "--verbose"]
         say("redumper " + args.joined(separator: " "))
         launch(redumper, args) { [weak self] code in
             guard let self else { return }
@@ -190,7 +190,7 @@ final class Model: ObservableObject {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("disctool-check-\(UUID().uuidString)")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
-            launch(redumper, ["cd", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=check", "--retries=5"]) { [weak self] _ in
+            launch(redumper, ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=check", "--retries=5", "--overwrite"]) { [weak self] _ in
                 guard let self else { return }
                 let got = (try? String(contentsOf: dir.appendingPathComponent("check.log"), encoding: .utf8)).map(self.parseRoms) ?? []
                 try? FileManager.default.removeItem(at: dir)
