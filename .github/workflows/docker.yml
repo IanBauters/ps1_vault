@@ -36,6 +36,10 @@ jobs:
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          # changes when the signing key is added or replaced, so the signing step isn't taken from the cache
+          echo "keyid=$(printf '%s' "$UPDATE_KEY" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
 
       - uses: docker/build-push-action@v6
         with:
@@ -48,6 +52,7 @@ jobs:
           build-args: |
             VAULT_COMMIT=${{ github.sha }}
             VAULT_BUILD_DATE=${{ steps.meta.outputs.date }}
+            UPDATE_KEY_ID=${{ steps.meta.outputs.keyid }}
           secrets: |
             update_key=${{ secrets.UPDATE_SIGNING_KEY }}
           cache-from: type=gha

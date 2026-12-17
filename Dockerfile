@@ -19,6 +19,7 @@ COPY server/ ./
 COPY player/ /player/
 RUN rm -rf test /player/test
 # pack and sign the console software; consoles refuse updates without a valid signature
+ARG UPDATE_KEY_ID=""
 RUN --mount=type=secret,id=update_key,required=false node /app/scripts/sign-player.js /player /player.tgz /run/secrets/update_key
 ARG VAULT_COMMIT=""
 ARG VAULT_BUILD_DATE=""
