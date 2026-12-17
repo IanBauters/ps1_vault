@@ -35,15 +35,24 @@ jobs:
           tools/redumper/bin/redumper --version || tools/redumper/bin/redumper --help | head -5
 
       - name: cdrdao (burning)
+        # built from source for macOS 13 and later, without the audio codecs it doesn't need for burning
         run: |
-          brew install cdrdao dylibbundler
-          mkdir -p tools/cdrdao/bin tools/cdrdao/lib
-          cp "$(brew --prefix)/bin/cdrdao" tools/cdrdao/bin/
-          chmod u+w tools/cdrdao/bin/cdrdao
-          dylibbundler -od -b -x tools/cdrdao/bin/cdrdao -d tools/cdrdao/lib -p @executable_path/../lib/ || true
-          cp "$(brew --prefix cdrdao)"/COPYING tools/cdrdao/LICENSE.txt 2>/dev/null || true
+          brew install autoconf automake pkg-config >/dev/null
+          URL=$(brew info --json=v2 cdrdao | python3 -c 'import json,sys; print(json.load(sys.stdin)["formulae"][0]["urls"]["stable"]["url"])')
+          echo "cdrdao source: $URL"
+          mkdir -p build-cdrdao && curl -sL "$URL" | tar -xj -C build-cdrdao --strip-components=1 || (curl -sL "$URL" -o c.tar && tar -xf c.tar -C build-cdrdao --strip-components=1)
+          cd build-cdrdao
+          export MACOSX_DEPLOYMENT_TARGET=13.0 CFLAGS="-mmacosx-version-min=13.0" CXXFLAGS="-mmacosx-version-min=13.0" LDFLAGS="-mmacosx-version-min=13.0"
+          [ -x configure ] || autoreconf -fi
+          ./configure --without-lame --without-ogg-support --without-mp3-support --without-xdao --without-gcdmaster --disable-dependency-tracking
+          make -j4 -C trackdb && make -j4 -C dao
+          cd ..
+          mkdir -p tools/cdrdao/bin
+          cp build-cdrdao/dao/cdrdao tools/cdrdao/bin/
+          cp build-cdrdao/COPYING tools/cdrdao/LICENSE.txt
           otool -L tools/cdrdao/bin/cdrdao
-          tools/cdrdao/bin/cdrdao 2>&1 | head -3 || true
+          otool -l tools/cdrdao/bin/cdrdao | grep -A3 LC_BUILD_VERSION | grep minos
+          tools/cdrdao/bin/cdrdao 2>&1 | head -2 || true
 
       - name: Put the app together
         run: |
@@ -60,6 +69,7 @@ jobs:
           # smoke test: the bundled tools start from inside the app
           "$APP/Contents/Resources/tools/redumper/bin/redumper" --version || true
           "$APP/Contents/Resources/tools/cdrdao/bin/cdrdao" 2>&1 | head -2 || true
+          for b in "$APP/Contents/MacOS/DiscTool" "$APP/Contents/Resources/tools/redumper/bin/redumper" "$APP/Contents/Resources/tools/cdrdao/bin/cdrdao"; do echo "$b: $(otool -l "$b" | grep -A3 LC_BUILD_VERSION | grep minos)"; done
           pkgbuild --root out/root --install-location /Applications --identifier be.ianbauters.ps1disctool --version "$V" "out/PS1-Disc-Tool.pkg"
           (cd out/root && ditto -c -k --keepParent "PS1 Disc Tool.app" ../PS1-Disc-Tool.zip)
           ls -la out
