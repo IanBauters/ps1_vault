@@ -4,10 +4,11 @@ const path = require('path');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const multer = require('multer');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver'); // archiver 8: classes instead of a factory
 const config = require('./lib/config');
 const store = require('./lib/db');
 const auth = require('./lib/auth');
+const keys = require('./lib/keys');
 const jobs = require('./lib/jobs');
 const discs = require('./lib/discs');
 const scans = require('./lib/scans');
@@ -116,7 +117,13 @@ const VERSION = require('./package.json').version;
 const BUILD = { commit: process.env.VAULT_COMMIT || '', date: process.env.VAULT_BUILD_DATE || '' };
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'ps1-vault', name: config.appName, version: VERSION, auth_required: auth.required(), authenticated: auth.authed(req) }));
 app.post('/api/login', (req, res) => {
-  if (!auth.checkPassword(req.body?.password)) return res.status(401).json({ error: 'That password isn’t right' });
+  const wait = auth.lockedFor(req.ip);
+  if (wait) return res.status(429).json({ error: `Too many wrong passwords. Try again in ${wait > 90 ? Math.ceil(wait / 60) + ' minutes' : wait + ' seconds'}.` });
+  if (!auth.checkPassword(req.body?.password)) {
+    auth.failed(req.ip);
+    return res.status(401).json({ error: 'That password isn’t right' });
+  }
+  auth.succeeded(req.ip);
   auth.login(res);
   res.json({ ok: true });
 });
@@ -347,10 +354,13 @@ app.delete('/api/scans/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.get('/media/scans/:ed/:file', (req, res) => sendInside(res, path.join(config.scansDir, req.params.ed), req.params.file));
-app.get('/media/scans/:ed/orig/:file', (req, res) => sendInside(res, path.join(config.scansDir, req.params.ed, 'orig'), req.params.file, true));
+app.get('/media/scans/:ed/:file', (req, res) => sendInside(res, req.params.ed, '', req.params.file));
+app.get('/media/scans/:ed/orig/:file', (req, res) => sendInside(res, req.params.ed, 'orig', req.params.file, true));
 
-function sendInside(res, dir, file, download = false) {
+function sendInside(res, ed, sub, file, download = false) {
+  // only an edition number and a plain file name: nothing like ../ gets through
+  if (!/^\d+$/.test(ed) || !file || file !== path.basename(file) || file.startsWith('.')) return res.status(404).end();
+  const dir = path.join(config.scansDir, ed, sub);
   const full = path.resolve(dir, file);
   if (!full.startsWith(path.resolve(dir) + path.sep) || !fs.existsSync(full)) return res.status(404).end();
   if (download) res.attachment(path.basename(full));
@@ -366,7 +376,7 @@ function editionWithDiscs(editionId) {
 
 function zipResponse(res, name) {
   res.attachment(name);
-  const z = archiver('zip', { store: true });
+  const z = new ZipArchive({ store: true });
   z.on('error', (err) => res.destroy(err));
   z.pipe(res);
   return z;
@@ -538,6 +548,7 @@ app.get('/api/console/overview', send(() => ({
   settings: consoleLib.settings(),
   tags: consoleLib.listTags(),
   devices: consoleLib.listDevices(),
+  keys: keys.list(),
   sessions: consoleLib.recentSessions(),
   saves: consoleLib.listSaves(),
   bios: consoleLib.listBios(),
@@ -559,14 +570,46 @@ app.post('/api/console/tags', send((req) => {
 app.delete('/api/console/tags/:uid', send((req) => (consoleLib.unlinkTag(req.params.uid), { ok: true })));
 app.delete('/api/console/devices/:name', send((req) => (consoleLib.deleteDevice(req.params.name), { ok: true })));
 
-// Called by the console itself (with the API token).
+// ---------- console keys and pairing ----------
+// the console asks; the TV shows the code; you type it in the vault
+app.post('/api/pair/start', send((req) => {
+  if (!auth.pairAllowed(req.ip)) throw Object.assign(new Error('Too many requests, wait a few minutes'), { status: 429 });
+  return keys.startPairing(req.body?.name);
+}));
+app.get('/api/pair/:id', send((req) => keys.pollPairing(req.params.id, String(req.query.secret || ''))));
+app.post('/api/console/pair', send((req) => keys.approvePairing(req.body?.code, req.body?.name)));
+app.get('/api/console/keys', send(() => keys.list()));
+app.post('/api/console/keys', send((req) => keys.create(req.body?.name)));
+app.patch('/api/console/keys/:id', send((req) => keys.rename(id(req), req.body?.name)));
+app.post('/api/console/keys/:id/renew', send((req) => keys.renew(id(req))));
+app.delete('/api/console/keys/:id', send((req) => keys.revoke(id(req))));
+
+// Called by the console itself, with its own key.
 app.post('/api/console/heartbeat', send((req) => {
   const b = req.body || {};
-  consoleLib.heartbeat(b.device, { ip: req.ip, version: b.version, status: b.status });
-  return { ...consoleLib.consoleState(), player: playerBundleInfo() };
+  let issued = null;
+  if (!req.device && !auth.usesApiToken(req)) throw Object.assign(new Error('Add this console in the vault first'), { status: 401 });
+  // consoles before 0.4 can't keep a key of their own: they carry on with the API token until they've updated
+  const [major, minor] = String(b.version || '0.0').split('.').map(Number);
+  const canTakeKey = major > 0 || minor >= 4;
+  if (!req.device && !canTakeKey) {
+    consoleLib.heartbeat(b.device, { ip: req.ip, version: b.version, status: b.status });
+    return { ...consoleLib.consoleState(), player: playerBundleInfo() };
+  }
+  if (!req.device) {
+    // an older console that still uses the vault's API token: give it a key of its own,
+    // and replace the API token, which was readable on the console
+    const made = keys.create(b.device || 'Console');
+    auth.rotateApiToken();
+    req.device = { id: made.id, name: made.name };
+    issued = made.key;
+    console.log(`[console] ${made.name} now has its own key; the API token was replaced`);
+  }
+  consoleLib.heartbeat(req.device.name, { ip: req.ip, version: b.version, status: b.status });
+  return { ...consoleLib.consoleState(), player: playerBundleInfo(), device_name: req.device.name, ...(issued ? { device_key: issued } : {}) };
 }));
 app.post('/api/console/scan', send((req) => {
-  const r = consoleLib.resolveTag(req.body?.uid, req.body?.device);
+  const r = consoleLib.resolveTag(req.body?.uid, req.device?.name || req.body?.device);
   if (r.kind === 'game' && r.discs.length && !r.discs.every((d) => d.ready)) r.jobId = chdJobFor(r.edition.id);
   return r;
 }));
@@ -596,7 +639,7 @@ app.get('/api/console/sbi/:dumpId', (req, res) => {
   if (!d?.sbi_file) return res.status(404).json({ error: 'No SBI file' });
   res.sendFile(path.join(config.mastersDir, d.folder, d.sbi_file));
 });
-app.post('/api/console/sessions', send((req) => consoleLib.startSession({ playerId: Number(req.body?.player_id), editionId: Number(req.body?.edition_id) || null, device: req.body?.device })));
+app.post('/api/console/sessions', send((req) => consoleLib.startSession({ playerId: Number(req.body?.player_id), editionId: Number(req.body?.edition_id) || null, device: req.device?.name || req.body?.device })));
 app.post('/api/console/sessions/:id', send((req) => consoleLib.tickSession(id(req), req.body?.seconds, { end: !!req.body?.end })));
 app.get('/api/console/saves/:player/:edition', send((req) => consoleLib.saveInfo(Number(req.params.player), Number(req.params.edition))));
 app.get('/api/console/saves/:player/:edition/:kind', send((req, res) => {
@@ -604,7 +647,7 @@ app.get('/api/console/saves/:player/:edition/:kind', send((req, res) => {
   if (!fs.existsSync(f)) return res.status(404).json({ error: 'No save yet' });
   res.sendFile(f);
 }));
-app.put('/api/console/saves/:player/:edition/:kind', rawBody, send((req) => consoleLib.putSave(Number(req.params.player), Number(req.params.edition), req.params.kind, req.body, req.query.device)));
+app.put('/api/console/saves/:player/:edition/:kind', rawBody, send((req) => consoleLib.putSave(Number(req.params.player), Number(req.params.edition), req.params.kind, req.body, req.device?.name || req.query.device)));
 app.delete('/api/console/saves/:player/:edition/:kind', send((req) => (consoleLib.deleteSave(Number(req.params.player), Number(req.params.edition), req.params.kind), { ok: true })));
 app.get('/api/console/bios', send(() => consoleLib.listBios()));
 app.post('/api/console/bios', upload.array('files', 100), send((req) => {
@@ -666,21 +709,28 @@ app.get('/download/console/labels.pdf', wrap(async (req, res) => {
 }));
 
 // The console's own software ships inside this image, so a vault update also updates the console.
+// The image build packs and signs it (player.tgz + player.sig); consoles only install a signed one.
 const PLAYER_DIR = process.env.PLAYER_DIR || path.join(__dirname, '..', 'player');
+const PLAYER_TGZ = process.env.PLAYER_TGZ || '/player.tgz';
 function playerBundleInfo() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(PLAYER_DIR, 'package.json'), 'utf8'));
-    return { version: pkg.version, available: true };
+    return { version: pkg.version, available: true, signed: fs.existsSync(PLAYER_TGZ + '.sig') };
   } catch {
-    return { version: null, available: false };
+    return { version: null, available: false, signed: false };
   }
 }
 app.get('/api/console/player.tgz', (req, res) => {
   if (!playerBundleInfo().available) return res.status(404).json({ error: 'No console software in this build' });
+  if (fs.existsSync(PLAYER_TGZ)) return res.type('application/gzip').sendFile(PLAYER_TGZ);
   res.type('application/gzip');
   const p = require('child_process').spawn('tar', ['-czf', '-', '--exclude=node_modules', '--exclude=test', '-C', PLAYER_DIR, '.']);
   p.stdout.pipe(res);
   p.on('error', () => res.destroy());
+});
+app.get('/api/console/player.sig', (req, res) => {
+  if (!fs.existsSync(PLAYER_TGZ + '.sig')) return res.status(404).json({ error: 'This build has no signed console software' });
+  res.type('text/plain').sendFile(PLAYER_TGZ + '.sig');
 });
 
 // Compact list for the phone app.

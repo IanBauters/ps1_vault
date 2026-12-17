@@ -26,19 +26,41 @@ class Vault {
         headers: { authorization: `Bearer ${this.key}`, ...(json ? { 'content-type': 'application/json' } : {}) },
         body: json ? JSON.stringify(json) : body,
       });
-      if (raw) return r;
+      if (raw) {
+        if (r.status === 401) throw await refused(r);
+        return r;
+      }
       const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
-      if (r.status === 401) throw new Error('The vault refused the key');
+      if (r.status === 401) throw Object.assign(new Error(data?.code === 'revoked' ? 'This console was removed from the vault' : 'The vault doesn’t know this console'), { code: data?.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
       if (!r.ok) throw Object.assign(new Error(data?.error || `Vault answered ${r.status}`), { status: r.status });
       return data;
     } catch (e) {
-      if (e.name === 'AbortError' || e.cause?.code === 'ECONNREFUSED' || e.cause?.code === 'EHOSTUNREACH' || e.cause?.code === 'ENOTFOUND') {
-        throw new Error("Can't reach the vault");
+      // fetch's own "fetch failed": no connection to the vault at all
+      if (e.name === 'AbortError' || (e instanceof TypeError && /fetch failed/i.test(e.message)) || ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNRESET'].includes(e.cause?.code)) {
+        throw Object.assign(new Error('Can’t reach the vault'), { code: 'unreachable' });
       }
       throw e;
     } finally {
       clearTimeout(t);
     }
+  }
+  // ---------- pairing: no key yet, so plain requests ----------
+  async open(method, p, json) {
+    try {
+      const r = await fetch(this.base + p, { method, headers: json ? { 'content-type': 'application/json' } : {}, body: json ? JSON.stringify(json) : undefined, signal: AbortSignal.timeout(15000) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(data.error || `Vault answered ${r.status}`), { status: r.status });
+      return data;
+    } catch (e) {
+      if (e.status) throw e;
+      throw Object.assign(new Error('Can’t reach the vault'), { code: 'unreachable' });
+    }
+  }
+  pairStart(name) {
+    return this.open('POST', '/api/pair/start', { name });
+  }
+  pairPoll(id, secret) {
+    return this.open('GET', `/api/pair/${encodeURIComponent(id)}?secret=${encodeURIComponent(secret)}`);
   }
   heartbeat(status, version) {
     return this.req('POST', '/api/console/heartbeat', { json: { device: this.device, version, status } });
@@ -79,6 +101,11 @@ class Vault {
     fs.renameSync(tmp, dest);
     return true;
   }
+}
+
+async function refused(r) {
+  const data = await r.json().catch(() => ({}));
+  return Object.assign(new Error(data.code === 'revoked' ? 'This console was removed from the vault' : 'The vault doesn’t know this console'), { code: data.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
 }
 
 const sha1File = (f) => crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex');

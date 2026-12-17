@@ -95,14 +95,20 @@ Lay the reader flat with the disc resting on it, centred over the antenna.
 
 1. Download the [SD card image](https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz).
 2. Write it with Raspberry Pi Imager: **Choose OS → Use custom**.
-3. Open the card's `bootfs` on your Mac and edit **ps1console.txt**: the vault address (as you open it in the browser), the console key (in the vault under **Console**), a name, and your Wi-Fi. The Wi-Fi password is removed from the file once it has been used.
-4. Put the card in the Pi, connect the TV and switch it on. The console appears on the vault's Console page within a minute.
+3. Open the card's `bootfs` on your Mac and edit **ps1console.txt**: the vault address (as you open it in the browser), a name, and your Wi-Fi. The Wi-Fi password is removed from the file once it has been used.
+4. Put the card in the Pi, connect the TV and switch it on. The TV shows a six-digit code: on the vault's Console page, press **Add console** and type it. The console continues by itself.
+
+### Console keys
+
+Every console has its own key, like an API key. The vault keeps only a scrambled copy, and a console key only opens what a console needs (games, saves, BIOS files, covers and its updates). Under **Console → Consoles** you can rename a console, make it a new key, or remove it: a removed console stops straight away and shows a new code on its TV. No TV at hand? **Console → Discs → Make a key** shows a key once, to paste as `vault_key=` in `ps1console.txt`; the console takes it out of the file after use.
+
+Consoles from before 0.4 used the vault's API token. They get their own key automatically after updating, and the API token is then replaced.
 
 No Wi-Fi in `ps1console.txt`, or it can't connect? The console starts its own network, **PS1 Console Setup**, and shows a QR code on the TV. Scan it with your phone, pick your home Wi-Fi and fill in the vault details on the page that opens.
 
 To see the console's version, network and reader on the TV while testing, edit your player on the vault's Console page and set **Technical details on the TV** to Show.
 
-The console also has its own page at `http://ps1console.local` (or its IP address, shown on the TV until it's set up) for the same settings and a reader check.
+The console also has its own page at `http://ps1console.local` (or its IP address, shown on the TV until it's set up) with its status. To change its Wi-Fi, vault address or reader there, press **Change settings**: the TV shows a code to type on the page, so only someone in the room can change them.
 
 ### Power cuts and updates
 
@@ -123,7 +129,7 @@ The first time a game is played, the vault makes its CHD and the console copies 
 
 Memory card saves and "where you stopped" (an automatic save state) are kept per player and per game in the vault's `saves` folder, with the previous version next to each. Memory card saves are standard 128 KB cards: download one from the Console page and DuckStation can use it.
 
-The console software comes with the vault, so when Watchtower updates the vault, the console updates itself the next time it's idle.
+The console software comes with the vault, so when Watchtower updates the vault, the console updates itself the next time it's idle. The image build signs the console software; consoles only install a copy with a valid signature. For the signing to work, the repository needs the secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables → Actions).
 
 ## Configuration
 

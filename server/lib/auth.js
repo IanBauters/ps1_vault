@@ -3,6 +3,8 @@
 'use strict';
 const crypto = require('crypto');
 const store = require('./db');
+require('./console'); // the devices table
+const keys = require('./keys');
 
 const PASSWORD = process.env.VAULT_PASSWORD || process.env.APP_PASSWORD || '';
 
@@ -39,23 +41,92 @@ function apiToken() {
 
 const required = () => !!PASSWORD;
 
+const bearerOf = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+
+function sameToken(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+/** Full access: your password (a session) or the vault's own API token. */
 function authed(req) {
-  if (!PASSWORD) return true;
-  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (bearer && bearer === apiToken()) return true;
+  if (!PASSWORD) return !keys.isDeviceKey(bearerOf(req));
+  const bearer = bearerOf(req);
+  if (bearer && !keys.isDeviceKey(bearer) && sameToken(bearer, apiToken())) return true;
   return !!verify(req.cookies?.session);
 }
 
-function checkPassword(pw) {
-  if (!PASSWORD) return true;
-  const a = crypto.createHash('sha256').update(String(pw || '')).digest();
-  const b = crypto.createHash('sha256').update(PASSWORD).digest();
-  return crypto.timingSafeEqual(a, b);
+/** The request carries the vault's API token (not a console key). */
+const usesApiToken = (req) => { const b = bearerOf(req); return !!b && !keys.isDeviceKey(b) && sameToken(b, apiToken()); };
+
+/** A new API token, e.g. after the old one was used as a console key. */
+function rotateApiToken() {
+  return store.setting('api_token', crypto.randomBytes(24).toString('base64url'));
 }
 
+// What a console's own key may do: play, saves, BIOS, covers and its updates. Nothing else.
+const DEVICE_ROUTES = [
+  ['POST', /^\/api\/console\/heartbeat$/],
+  ['POST', /^\/api\/console\/scan$/],
+  ['GET', /^\/api\/console\/editions\/\d+$/],
+  ['GET', /^\/api\/console\/chd\/\d+$/],
+  ['GET', /^\/api\/console\/sbi\/\d+$/],
+  ['POST', /^\/api\/console\/sessions(\/\d+)?$/],
+  ['GET', /^\/api\/console\/saves\/\d+\/\d+(\/[a-z]+)?$/],
+  ['PUT', /^\/api\/console\/saves\/\d+\/\d+\/[a-z]+$/],
+  ['GET', /^\/api\/console\/bios(\/[^/]+)?$/],
+  ['GET', /^\/api\/console\/player\.(tgz|sig)$/],
+  ['GET', /^\/media\/scans\/\d+\/[^/]+$/],
+];
+const deviceRoute = (req) => DEVICE_ROUTES.some(([m, re]) => (req.method === m || (m === 'GET' && req.method === 'HEAD')) && re.test(req.path));
+
+// ---------- wrong passwords: a growing pause per address ----------
+const fails = new Map();
+function lockedFor(ip) {
+  const f = fails.get(ip);
+  return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+}
+function failed(ip) {
+  const f = fails.get(ip) || { n: 0, until: 0 };
+  f.n++;
+  // five tries free, then 30 s, 1 min, 2 min … up to 15 min
+  if (f.n >= 5) f.until = Date.now() + Math.min(15 * 60, 30 * 2 ** (f.n - 5)) * 1000;
+  fails.set(ip, f);
+  if (fails.size > 1000) fails.delete(fails.keys().next().value);
+}
+const succeeded = (ip) => fails.delete(ip);
+
+function checkPassword(pw) {
+  if (!PASSWORD) return true;
+  return sameToken(String(pw || ''), PASSWORD);
+}
+
+// ---------- pairing: anyone may ask, but only a few times ----------
+const asks = new Map();
+function pairAllowed(ip) {
+  const now = Date.now();
+  const list = (asks.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (list.length >= 10) return false;
+  list.push(now);
+  asks.set(ip, list);
+  if (asks.size > 1000) asks.delete(asks.keys().next().value);
+  return true;
+}
+
+const OPEN = ['/', '/index.html', '/api/health', '/api/login', '/favicon.svg', '/icons.svg', '/api/pair/start'];
+
 function middleware(req, res, next) {
-  const open = ['/', '/index.html', '/api/health', '/api/login', '/favicon.svg', '/icons.svg'];
-  if (open.includes(req.path) || authed(req)) return next();
+  if (OPEN.includes(req.path) || /^\/api\/pair\/[\w-]+$/.test(req.path)) return next();
+  const bearer = bearerOf(req);
+  if (keys.isDeviceKey(bearer)) {
+    const dev = keys.check(bearer, req.ip);
+    if (!dev) return res.status(401).json({ error: 'This console was removed from the vault', code: 'revoked' });
+    if (!deviceRoute(req)) return res.status(403).json({ error: 'A console key can’t do that' });
+    req.device = dev;
+    return next();
+  }
+  if (authed(req)) return next();
   return res.status(401).json({ error: 'Sign in first' });
 }
 
@@ -64,4 +135,4 @@ function login(res, days = 30) {
   res.cookie('session', token, { httpOnly: true, sameSite: 'lax', maxAge: days * 864e5 });
 }
 
-module.exports = { required, authed, checkPassword, middleware, login, apiToken };
+module.exports = { required, authed, checkPassword, middleware, login, apiToken, rotateApiToken, lockedFor, failed, succeeded, pairAllowed, deviceRoute, usesApiToken };

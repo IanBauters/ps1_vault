@@ -866,15 +866,18 @@ const Views = {
       if (h.previous_end === 'sudden') notes.push(`It restarted after a power cut or freeze${h.previous_alive ? ` around ${t(h.previous_alive)}` : ''}`);
       return notes.length ? `<span class="warnline">${notes.map(esc).join(' · ')}</span>` : '';
     };
+    const keyFor = (name) => (o.keys || []).find(k => k.name === name);
     const outdated = (d) => o.player.version && d.version && d.version !== o.player.version;
-    const devices = o.devices.length ? o.devices.map(d => {
+    const devices = o.devices.length || (o.keys || []).length ? o.devices.map(d => {
       const st = d.status || {};
       const cover = d.online && (st.state === 'playing' || st.state === 'loading') ? o.tags.games.find(t => t.edition_id === st.edition?.id)?.cover : null;
       return `<div class="dev"><div class="art">${cover ? `<img src="${esc(cover)}" alt="">` : ic('pad')}</div>
         <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span>${d.online ? powerNote(st.health) : ''}</div>
         ${d.online ? (outdated(d) ? '<span class="pill warn">Updating</span>' : '<span class="pill good">Online</span>') : '<span class="pill grey">Offline</span>'}
-        ${d.online ? '' : `<button class="ibtn" data-act="del-device" data-name="${esc(d.name)}" title="Forget this console" aria-label="Forget">${ic('trash')}</button>`}</div>`;
-    }).join('') : `<p>No console has checked in yet. To set one up:</p>
+        ${keyFor(d.name) ? `<button class="ibtn" data-act="edit-console" data-id="${keyFor(d.name).id}" title="Name, key and removal" aria-label="Manage ${esc(d.name)}">${ic('edit')}</button>` : d.online ? '' : `<button class="ibtn" data-act="del-device" data-name="${esc(d.name)}" title="Forget this console" aria-label="Forget">${ic('trash')}</button>`}</div>`;
+    }).join('') + (o.keys || []).filter(k => !o.devices.some(d => d.name === k.name)).map(k => `<div class="dev"><div class="art">${ic('pad')}</div>
+        <div class="tx"><b>${esc(k.name)}</b><span>Added ${ago(k.created_at.replace(' ', 'T') + 'Z')} · hasn’t checked in yet</span></div>
+        <span class="pill grey">Waiting</span><button class="ibtn" data-act="edit-console" data-id="${k.id}" title="Name, key and removal" aria-label="Manage ${esc(k.name)}">${ic('edit')}</button></div>`).join('') : `<p>No console has checked in yet. To set one up:</p>
       <ol class="steps">
         <li>Download the <a href="https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz" style="color:var(--accent)">SD card image</a> and write it with Raspberry Pi Imager (Use custom).</li>
         <li>Open the SD card's <span class="mono">bootfs</span> on your Mac and fill in <span class="mono">ps1console.txt</span>: Wi-Fi, this address and the key below.</li>
@@ -908,7 +911,7 @@ const Views = {
     const tabs = `<div class="seg" role="tablist" style="margin-bottom:20px">${[['overview', 'Overview'], ['discs', `Discs${o.tags.unknown.length ? ` · ${o.tags.unknown.length} new` : ''}`], ['saves', `Saves${nSaves ? ` · ${nSaves}` : ''}`]].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="ctab" data-tab="${k}">${l}</button>`).join('')}</div>`;
     let body = '';
     if (tab === 'overview') body = `<div class="cgrid"><div>
-      <div class="panel"><div class="panel-h"><h3>Consoles</h3></div>${devices}</div>
+      <div class="panel"><div class="panel-h"><h3>Consoles</h3><button class="btn soft sm" data-act="add-console">${ic('plus')} Add console</button></div>${devices}</div>
       <div class="panel"><div class="panel-h"><h3>Players</h3><button class="btn sm" data-act="new-player">${ic('plus')} Add player</button></div>
         ${o.players.length ? o.players.map(playerRow).join('') : '<p class="hint" style="margin:0">Add everyone who plays. Each player gets their own saves, and a daily time limit if you want one.</p>'}
         ${o.players.length ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
@@ -930,18 +933,20 @@ const Views = {
           <li>Press <b>Link</b> and pick the game, or the player for a player token.</li>
           <li>Tick games and press <b>Print labels</b> for their round disc labels.</li>
         </ol></div>
-      <div class="panel"><div class="panel-h"><h3>Console key</h3></div>
-        <p>For a new console: put this address and key in <span class="mono">ps1console.txt</span> on its SD card, or on its setup page.</p>
-        <dl class="kv" style="margin:0 0 8px"><dt>Address</dt><dd class="mono">${esc(location.origin)}</dd></dl>
-        <div class="cmd"><code id="ckey">…</code><button class="ibtn" data-act="copy-key" aria-label="Copy key">${ic('copy')}</button></div>
-        ${o.player.version ? `<p class="hint" style="margin:10px 0 0">Console software ${esc(o.player.version)}. Consoles update themselves from the vault.</p>` : ''}</div>
+      <div class="panel"><div class="panel-h"><h3>A new console</h3></div>
+        <ol class="steps">
+          <li>Write the SD card image and put this address in <span class="mono">ps1console.txt</span>: <span class="mono">${esc(location.origin)}</span></li>
+          <li>Switch it on. The TV shows a six-digit code.</li>
+          <li>Press <b>Add console</b> on the Overview tab and type the code.</li>
+        </ol>
+        <p class="hint" style="margin:0">No TV at hand? <a href="#" data-act="make-console-key" style="color:var(--accent)">Make a key</a> for <span class="mono">ps1console.txt</span> instead.</p>
+        ${o.player.version ? `<p class="hint" style="margin:10px 0 0">Console software ${esc(o.player.version)}${o.player.signed ? ', signed' : ''}. Consoles update themselves from the vault.</p>` : ''}</div>
     </div></div>`;
     if (tab === 'saves') body = `<div class="panel" style="max-width:900px"><div class="panel-h"><h3>Saves</h3></div>
         <p class="hint" style="margin-top:-6px">Memory card saves work in DuckStation too: download one and load it as the game's card.</p>${saves || '<p class="hint" style="margin:0">No saves yet.</p>'}</div>`;
     return tabs + body;
   },
   async after_console() {
-    api('GET', 'api/settings').then(s => { const k = $('#ckey'); if (k) { k.textContent = s.apiToken; k.dataset.key = s.apiToken; } }).catch(() => {});
     clearInterval(S.consoleTimer);
     S.consoleTimer = setInterval(async () => {
       if (S.route.v !== 'console') return clearInterval(S.consoleTimer);
@@ -1229,9 +1234,38 @@ function modal({ title, lead = '', fields = [], values = {}, body = '', submit =
   setTimeout(() => form.querySelector('input:not([type=checkbox]),textarea,select')?.focus(), 30);
   return form;
 }
+// ---------- consoles: pairing and keys ----------
+function addConsoleModal() {
+  modal({ title: 'Add a console', lead: 'Switch the console on: its TV shows a six-digit code.', submit: 'Add',
+    fields: [{ name: 'code', label: 'Code on the TV', placeholder: '123 456', full: true }, { name: 'name', label: 'Name', placeholder: 'Living room', full: true }],
+    onSubmit: async (v) => { const r = await api('POST', 'api/console/pair', v); closeModal(); toast(`${r.name} is added. It continues by itself in a few seconds.`); render(); } });
+}
+function showKeyOnce(name, key) {
+  modal({ title: `Key for ${name}`, submit: '',
+    body: `<p class="lead">Put this in <span class="mono">ps1console.txt</span> as <span class="mono">vault_key=</span>. It is shown only now: the vault keeps no readable copy.</p>
+      <div class="cmd"><code>${esc(key)}</code><button type="button" class="ibtn" data-act="copy" data-text="${esc(key)}" data-label="Key copied" aria-label="Copy">${ic('copy')}</button></div>
+      <p class="hint" style="margin:10px 0 0">The console wipes it from the file once it has used it.</p>` });
+}
+function makeKeyModal() {
+  modal({ title: 'Make a console key', submit: 'Make key', fields: [{ name: 'name', label: 'Console name', placeholder: 'Living room', full: true }],
+    onSubmit: async (v) => { const r = await api('POST', 'api/console/keys', v); showKeyOnce(r.name, r.key); render(); } });
+}
+function consoleKeyModal(keyId) {
+  const k = (S.console.keys || []).find(x => x.id === keyId);
+  if (!k) return;
+  const used = k.last_used ? `Last used ${ago(k.last_used.replace(' ', 'T') + 'Z')}${k.last_ip ? ` from ${k.last_ip}` : ''}` : 'Not used yet';
+  modal({ title: k.name, submit: 'Save', danger: 'Remove from vault',
+    fields: [{ name: 'name', label: 'Name', full: true }], values: { name: k.name },
+    body: `<p class="hint" style="margin:12px 0 0">Key ending in <span class="mono">${esc(k.hint || '????')}</span> · ${esc(used)}.</p>
+      <p class="hint" style="margin:6px 0 0"><a href="#" id="renewKey" style="color:var(--accent)">Make a new key</a> if an SD card went missing: the old key stops working straight away.</p>`,
+    onSubmit: async (v) => { await api('PATCH', `api/console/keys/${k.id}`, v); closeModal(); render(); },
+    onDanger: () => confirmBox(`Remove ${k.name}?`, 'It stops working straight away and its TV says so. Players, saves and play time stay in the vault. You can add it again with a new code.', 'Remove', async () => { await api('DELETE', `api/console/keys/${k.id}`); toast(`${k.name} removed`); render(); }) });
+  $('#renewKey')?.addEventListener('click', (e) => { e.preventDefault(); confirmBox(`New key for ${k.name}?`, 'The console stops working until you put the new key in its ps1console.txt, or add it again with a code from its TV.', 'Make new key', async () => { const r = await api('POST', `api/console/keys/${k.id}/renew`); showKeyOnce(r.name, r.key); }); });
+}
 function closeModal() { $('#modal')?.remove(); }
 function confirmBox(title, text, action, fn) {
-  modal({ title, lead: text, submit: action, onSubmit: async () => { await fn(); closeModal(); } });
+  // plain text only: titles and names come from outside sources
+  modal({ title, lead: esc(text), submit: action, onSubmit: async () => { await fn(); closeModal(); } });
   $('#mSubmit').style.cssText = 'background:var(--bad);color:#fff';
 }
 
@@ -1461,8 +1495,10 @@ document.addEventListener('click', async (e) => {
       case 'bios-upload': $('#biosIn').click(); break;
       case 'del-bios': confirmBox(`Delete ${el.dataset.name}?`, 'Consoles keep their copy until they next start.', 'Delete', async () => { await api('DELETE', 'api/console/bios/' + encodeURIComponent(el.dataset.name)); render(); }); break;
       case 'ctab': go('console', { id: el.dataset.tab }); break;
+      case 'add-console': addConsoleModal(); break;
+      case 'edit-console': consoleKeyModal(id); break;
+      case 'make-console-key': e.preventDefault?.(); makeKeyModal(); break;
       case 'del-device': await api('DELETE', 'api/console/devices/' + encodeURIComponent(el.dataset.name)); render(); break;
-      case 'copy-key': copyText($('#ckey')?.dataset.key || '', 'Key copied'); break;
       case 'get': await getDownload(el.dataset.kind, id); break;
       case 'share': await api('POST', `api/editions/${id}/share-discs`, { from: Number(el.dataset.from) }); toast('Linked to the same disc'); render(); break;
       case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;

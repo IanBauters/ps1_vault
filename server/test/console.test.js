@@ -156,7 +156,10 @@ test('BIOS upload checks the size', async () => {
   assert.equal(z.body.saved.length, 1);
   assert.equal(z.body.skipped.length, 1);
   await api('DELETE', '/api/console/bios/' + encodeURIComponent(z.body.saved[0].name));
-  const hb = await api('POST', '/api/console/heartbeat', { device: 'tv', version: '0.1.0', status: { state: 'idle' } });
+  const made = await api('POST', '/api/console/keys', { name: 'tv' });
+  const hbr = await fetch(base + '/api/console/heartbeat', { method: 'POST', headers: { authorization: `Bearer ${made.body.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ device: 'pretend', version: '0.1.0', status: { state: 'idle' } }) });
+  const hb = { body: await hbr.json() };
+  assert.equal(hb.body.device_name, 'tv', 'the key decides the name, not the console');
   assert.deepEqual(hb.body.bios, ['scph5502.bin']);
   assert.equal(hb.body.players.length, 2);
   const ov = await api('GET', '/api/console/overview');
@@ -197,4 +200,91 @@ test('label sheet is an A4 PDF', async () => {
   assert.match(r.body.toString('latin1'), /MediaBox \[0 0 595\.\d+ 841\.\d+\]/);
   const none = await api('GET', '/download/console/labels.pdf?ed=');
   assert.equal(none.status, 400);
+});
+
+const as = (key) => async (method, url, body) => {
+  const r = await fetch(base + url, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const ct = r.headers.get('content-type') || '';
+  return { status: r.status, body: ct.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+};
+
+test('a console key only opens what a console needs', async () => {
+  const made = await api('POST', '/api/console/keys', { name: 'Attic' });
+  assert.match(made.body.key, /^pk_/);
+  const dev = as(made.body.key);
+  assert.equal((await dev('POST', '/api/console/heartbeat', { version: '0.1.0', status: {} })).status, 200);
+  assert.equal((await dev('GET', `/api/console/editions/${test.editionId}`)).status, 200);
+  assert.equal((await dev('GET', '/api/console/bios')).status, 200);
+  for (const [m, u] of [['GET', '/api/games'], ['DELETE', `/api/games/1`], ['GET', '/api/settings'], ['GET', '/api/console/overview'], ['GET', '/api/console/keys'], ['DELETE', `/api/console/saves/1/1/srm`], ['POST', '/api/console/keys']]) {
+    assert.equal((await dev(m, u)).status, 403, `${m} ${u}`);
+  }
+  // the vault keeps no readable copy
+  const list = await api('GET', '/api/console/keys');
+  assert.ok(!JSON.stringify(list.body).includes(made.body.key));
+  // a new key: the old one stops working
+  const renewed = await api('POST', `/api/console/keys/${made.body.id}/renew`);
+  const gone = await dev('POST', '/api/console/heartbeat', { status: {} });
+  assert.equal(gone.status, 401);
+  assert.equal(gone.body.code, 'revoked');
+  assert.equal((await as(renewed.body.key)('POST', '/api/console/heartbeat', { status: {} })).status, 200);
+  await api('DELETE', `/api/console/keys/${made.body.id}`);
+  assert.equal((await as(renewed.body.key)('POST', '/api/console/heartbeat', { status: {} })).status, 401);
+});
+
+test('pairing: the TV’s code, typed in the vault, gives the console its key once', async () => {
+  const anon = as('');
+  const start = await anon('POST', '/api/pair/start', { name: 'Living room' });
+  assert.equal(start.status, 200);
+  assert.match(start.body.code, /^\d{6}$/);
+  const poll = () => anon('GET', `/api/pair/${start.body.id}?secret=${start.body.secret}`);
+  assert.equal((await poll()).body.status, 'waiting');
+  assert.equal((await anon('GET', `/api/pair/${start.body.id}?secret=wrong`)).status, 403);
+  assert.equal((await api('POST', '/api/console/pair', { code: '000000' === start.body.code ? '111111' : '000000' })).status, 404);
+  const ok = await api('POST', '/api/console/pair', { code: start.body.code.slice(0, 3) + ' ' + start.body.code.slice(3) });
+  assert.equal(ok.body.name, 'Living room');
+  const done = await poll();
+  assert.equal(done.body.status, 'done');
+  assert.equal((await as(done.body.key)('POST', '/api/console/heartbeat', { status: {} })).status, 200);
+  assert.equal((await poll()).body.status, 'expired', 'the key is handed out only once');
+  // approving needs your password, not a console key
+  assert.equal((await as(done.body.key)('POST', '/api/console/pair', { code: '123456' })).status, 403);
+});
+
+test('an older console using the API token gets its own key, and the token is replaced', async () => {
+  const before = token;
+  // a 0.3 console can't keep a key yet: it keeps working until it has updated itself
+  const old = await api('POST', '/api/console/heartbeat', { device: 'Old Pi', version: '0.3.2', status: {} });
+  assert.equal(old.status, 200);
+  assert.equal(old.body.device_key, undefined);
+  assert.equal((await api('GET', '/api/games')).status, 200);
+  const r = await api('POST', '/api/console/heartbeat', { device: 'Old Pi', version: '0.4.0', status: {} });
+  assert.match(r.body.device_key, /^pk_/);
+  assert.equal(r.body.device_name, 'Old Pi');
+  assert.equal((await api('GET', '/api/games')).status, 401, 'the old token no longer works');
+  token = require('../lib/auth').apiToken();
+  assert.notEqual(token, before);
+  assert.equal((await api('GET', '/api/games')).status, 200);
+});
+
+test('wrong passwords: a pause after five tries', async () => {
+  const login = (password) => fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) });
+  for (let i = 0; i < 5; i++) assert.equal((await login('nope')).status, 401);
+  assert.equal((await login('pw')).status, 429, 'even the right password waits');
+});
+
+test('scan addresses can’t leave the scans folder', async () => {
+  for (const u of ['/media/scans/%2e%2e/vault.db', '/media/scans/..%2fdata/vault.db', '/media/scans/1/%2e%2e%2f%2e%2e%2fvault.db', '/media/scans/x/vault.db']) {
+    assert.equal((await api('GET', u)).status, 404, u);
+  }
+});
+
+test('the bin/cue download is a working zip', async () => {
+  const r = await api('GET', `/download/edition/${test.editionId}/bincue`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.subarray(0, 2).toString(), 'PK');
+  const f = path.join(tmp, 'dl.zip');
+  fs.writeFileSync(f, r.body);
+  const out = require('child_process').execFileSync('7z', ['l', f]).toString();
+  assert.match(out, /\.cue/);
+  assert.match(out, /\.bin/);
 });

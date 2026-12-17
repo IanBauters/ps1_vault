@@ -48,5 +48,7 @@ jobs:
           build-args: |
             VAULT_COMMIT=${{ github.sha }}
             VAULT_BUILD_DATE=${{ steps.meta.outputs.date }}
+          secrets: |
+            update_key=${{ secrets.UPDATE_SIGNING_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

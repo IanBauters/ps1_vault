@@ -111,7 +111,10 @@ test('the whole console: tokens, discs, saves, time limits', async () => {
   const shown = [];
   const orig = screen.show.bind(screen);
   screen.show = (sc) => (shown.push(sc.kind), orig(sc));
-  const vault = new Vault({ url: base, key, device: 'Test TV' });
+  // the console has its own key, made in the vault
+  const made = await api('POST', '/api/console/keys', { name: 'Test TV' });
+  assert.match(made.key, /^pk_/);
+  const vault = new Vault({ url: base, key: made.key, device: 'Test TV' });
   const emu = new Emulator({ retroarch: path.join(__dirname, 'fake-retroarch.js'), core: '/nonexistent/core.so', configDir: paths.retroarch, systemDir: paths.system, wrappers: [[]] });
   const quiet = { log() {}, warn() {}, error: console.error };
   const player = new Player({ vault, emulator: emu, screen, paths, version: '0.1.0', log: quiet });
@@ -265,7 +268,7 @@ test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () 
 test('screens render', async () => {
   const { renderPng, wrap } = require('../lib/screen');
   assert.deepEqual(wrap('Walt Disney World Quest: Magical Racing Tour', 30), ['Walt Disney World Quest:', 'Magical Racing Tour']);
-  for (const kind of ['idle', 'hello', 'loading', 'timesup', 'who', 'unknown', 'error', 'setup', 'stopped', 'notready', 'wifi', 'boot']) {
+  for (const kind of ['idle', 'hello', 'loading', 'timesup', 'who', 'unknown', 'error', 'setup', 'stopped', 'notready', 'wifi', 'boot', 'pair', 'pin', 'offline', 'novault', 'removed']) {
     const png = await renderPng({ kind, player: { name: 'Kid', colour: '#ec4899', remaining: 600 }, title: 'Tarzan', progress: 0.4, uid: '04AA', message: 'x', ssid: 'PS1 Console Setup', password: '12345678', qr: 'WIFI:T:WPA;S:PS1 Console Setup;P:12345678;;' }, 640, 360);
     assert.ok(png.length > 1000, kind);
   }
@@ -345,4 +348,106 @@ test('a new cover in the vault replaces the one on the console', async () => {
   ed.cover = '/media/scans/7/newer.jpg?v=10';
   vault.download = async () => { throw new Error('offline'); };
   assert.strictEqual(String(await p.coverFor(ed)), old);
+});
+
+test('updates: only a copy signed with the right key is accepted', () => {
+  const crypto = require('crypto');
+  const { verifyUpdate } = require('../index');
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pem = path.join(tmp, 'test-update-key.pem');
+  fs.writeFileSync(pem, publicKey.export({ type: 'spki', format: 'pem' }));
+  const data = Buffer.from('console software');
+  const sig = crypto.sign(null, data, privateKey);
+  assert.equal(verifyUpdate(data, sig, pem), true);
+  assert.equal(verifyUpdate(Buffer.from('console softwarE'), sig, pem), false, 'changed contents');
+  const other = crypto.generateKeyPairSync('ed25519').privateKey;
+  assert.equal(verifyUpdate(data, crypto.sign(null, data, other), pem), false, 'someone else’s key');
+  assert.equal(verifyUpdate(data, Buffer.alloc(0), pem), false, 'no signature');
+  // the key the consoles carry is a real Ed25519 public key
+  assert.equal(crypto.createPublicKey(fs.readFileSync(path.join(__dirname, '..', 'lib', 'update-key.pem'))).asymmetricKeyType, 'ed25519');
+});
+
+test('an unreachable vault says so, not "fetch failed"', async () => {
+  const { Vault } = require('../lib/vault');
+  const v = new Vault({ url: 'http://127.0.0.1:9', key: 'pk_x', device: 'x' });
+  await assert.rejects(v.heartbeat({}, '0'), (e) => e.code === 'unreachable' && /reach the vault/.test(e.message));
+});
+
+test('pairing: the code on the TV, typed in the vault, gives the console its key', async () => {
+  const { pairConsole } = require('../index');
+  const { Vault } = require('../lib/vault');
+  const { Config } = require('../lib/config');
+  const cfg = new Config(fs.mkdtempSync(path.join(tmp, 'cfg-')));
+  cfg.set({ vault_url: base, console_name: 'Bedroom' });
+  const vault = new Vault({ url: base, key: '', device: 'Bedroom' });
+  let code = null;
+  const screen = { show: async (sc) => { if (sc.kind === 'pair') code = sc.code; } };
+  const player = { state: 'idle', heartbeat: async () => {}, showIdle: async () => {} };
+  const state = {};
+  const pairing = pairConsole({ cfg, vault, player, screen, state });
+  await until(() => code, 5000, 'a code on the TV');
+  assert.equal(state.pairing, true);
+  const ok = await api('POST', '/api/console/pair', { code, name: 'Kids room' });
+  assert.equal(ok.name, 'Kids room');
+  await pairing;
+  assert.match(cfg.get('vault_key'), /^pk_/);
+  assert.equal(cfg.get('console_name'), 'Kids room');
+  assert.equal(state.pairing, null);
+});
+
+test('the settings page: nothing secret, and changes need the code from the TV', async () => {
+  const { startSetupServer } = require('../index');
+  const { Config } = require('../lib/config');
+  const cfg = new Config(fs.mkdtempSync(path.join(tmp, 'cfg-')));
+  cfg.set({ vault_url: 'http://192.168.1.20:8095', vault_key: 'pk_secretsecret', console_name: 'Living room' });
+  let pin = null;
+  const screen = { show: async (sc) => { if (sc.kind === 'pin') pin = sc.code; } };
+  const player = { state: 'idle', status: () => ({ state: 'idle' }), showIdle: async () => {}, show: async () => {} };
+  const state = { networks: [] };
+  process.env.PS1CONSOLE_PORT = '18097';
+  const server = startSetupServer({ cfg, player, state, screen });
+  const page = 'http://127.0.0.1:18097';
+  try {
+    await new Promise((r) => setTimeout(r, 200));
+    const home = await (await fetch(page + '/')).text();
+    assert.ok(!home.includes('pk_secretsecret'), 'the key is never shown');
+    assert.ok(!home.includes('name="vault_url"'), 'no settings without the code');
+    // a form from anywhere else (another web page) gets nowhere
+    const form = { 'content-type': 'application/x-www-form-urlencoded' };
+    let r = await fetch(page + '/save', { method: 'POST', headers: form, body: 'vault_url=http://evil.example:1' });
+    assert.equal(r.status, 403);
+    assert.equal(cfg.get('vault_url'), 'http://192.168.1.20:8095');
+    // ask for the code: it appears on the TV
+    r = await fetch(page + '/unlock', { method: 'POST', headers: form, body: '' });
+    assert.match(await r.text(), /Code on the TV/);
+    assert.match(pin, /^\d{6}$/);
+    r = await fetch(page + '/unlock', { method: 'POST', headers: form, body: 'code=' + (pin === '000000' ? '111111' : '000000') });
+    assert.match(await r.text(), /isn’t the code/);
+    r = await fetch(page + '/unlock', { method: 'POST', headers: form, body: 'code=' + pin });
+    const cookie = r.headers.get('set-cookie').split(';')[0];
+    const html = await r.text();
+    assert.match(html, /name="vault_url"/);
+    assert.ok(!html.includes('pk_secretsecret'));
+    const t = /name="t" value="([^"]+)"/.exec(html)[1];
+    // the session cookie alone is not enough: the form's token must match
+    r = await fetch(page + '/save', { method: 'POST', headers: { ...form, cookie }, body: 'vault_url=http://evil.example:1' });
+    assert.equal(r.status, 403);
+    // with both: saved, and a new vault means adding the console again
+    const exit = process.exit;
+    process.exit = () => {};
+    try {
+      r = await fetch(page + '/save', { method: 'POST', headers: { ...form, cookie }, body: `t=${encodeURIComponent(t)}&vault_url=192.168.1.30:8095&reader=uart` });
+      assert.equal(r.status, 200);
+      await new Promise((res) => setTimeout(res, 400));
+    } finally {
+      process.exit = exit;
+    }
+    assert.equal(cfg.get('vault_url'), 'http://192.168.1.30:8095');
+    assert.equal(cfg.get('vault_key'), '');
+    // a used form can't be sent again
+    r = await fetch(page + '/save', { method: 'POST', headers: { ...form, cookie }, body: `t=${encodeURIComponent(t)}&vault_url=http://evil.example:1` });
+    assert.equal(r.status, 403);
+  } finally {
+    server.close();
+  }
 });

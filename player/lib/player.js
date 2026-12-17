@@ -73,6 +73,8 @@ class Player extends EventEmitter {
   /** Talk to the vault: report how we're doing, pick up players, limits and the BIOS. */
   async heartbeat() {
     const r = await this.vault.heartbeat(this.status(), this.version);
+    // an older console gets a key of its own: keep it straight away, the old one stops working
+    if (r.device_key && this.onDeviceKey) this.onDeviceKey(r.device_key, r.device_name);
     this.players = r.players || [];
     this.settings = r.settings || this.settings;
     this.vaultPlayer = r.player;
@@ -140,6 +142,8 @@ class Player extends EventEmitter {
     this.disc = uid;
     this.lastTag = uid;
     this.lastActivity = mono();
+    // the console can be busy with something else (being added to a vault): it says so by returning true
+    if (this.interrupt && this.interrupt(uid)) return Promise.resolve();
     return this.serial(() => this.handleTag(uid));
   }
   onRemoved(uid) {

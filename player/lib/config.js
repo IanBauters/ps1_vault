@@ -27,12 +27,14 @@ const DEFAULTS = {
 
 const TEMPLATE = `# PS1 Vault console settings.
 # Fill this in on your Mac or PC before the first start, then put the card in the Pi.
-# The Wi-Fi password is removed from this file once the console has used it.
+# The Wi-Fi password and key are removed from this file once the console has used them.
 
 # Your vault, as you open it in the browser, for example http://192.168.1.20:8095
 vault_url=
 
-# Console key: in the vault, open Console and copy the key.
+# Console key: leave empty. The TV then shows a code: type it in the vault under
+# Console, Add console. (Or make a key in the vault and paste it here; it is removed
+# from this file once the console has it.)
 vault_key=
 
 # What this console is called in the vault.
@@ -136,7 +138,20 @@ class Config {
     for (const k of ['vault_url', 'vault_key', 'console_name', 'reader']) if (v[k]) changes[k] = v[k];
     if (changes.vault_url && !/^https?:\/\//.test(changes.vault_url)) changes.vault_url = 'http://' + changes.vault_url;
     if (changes.reader && !['uart', 'i2c'].includes(changes.reader)) delete changes.reader;
+    // another vault: the key of the old one is no use there, so the console gets added again
+    if (changes.vault_url && this.v.vault_url && changes.vault_url !== this.v.vault_url && !changes.vault_key) changes.vault_key = '';
     this.set(changes);
+    // like the Wi-Fi password, the key is taken out of the file once the console has it
+    if (v.vault_key) {
+      await withBootWritable(f, () => {
+        try {
+          const now = fs.readFileSync(f, 'utf8');
+          fs.writeFileSync(f, now.replace(/^(\s*vault_key\s*=).*$/m, '$1'));
+        } catch {
+          /* leave it */
+        }
+      });
+    }
     let wifiResult = null;
     // the password is wiped from the file after the first use, so only (re)apply Wi-Fi when there's
     // a password to use, or for an open network that isn't set up yet
@@ -145,7 +160,7 @@ class Config {
       if (wifiResult.ok && v.wifi_password) {
         await withBootWritable(f, () => {
           try {
-            fs.writeFileSync(f, text.replace(/^(\s*wifi_password\s*=).*$/m, '$1'));
+            fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/^(\s*wifi_password\s*=).*$/m, '$1'));
           } catch {
             /* leave it */
           }
@@ -180,7 +195,8 @@ async function applyWifi(ssid, password, country) {
   await run('rfkill', ['unblock', 'wifi']).catch(() => {});
   await run('nmcli', ['radio', 'wifi', 'on']).catch(() => {});
   await run('nmcli', ['connection', 'delete', 'ps1console-wifi']).catch(() => {});
-  const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', '*', 'ssid', ssid, 'connection.autoconnect', 'yes'];
+  // power saving off: the Pi 3's Wi-Fi drops out with it on
+  const args = ['connection', 'add', 'type', 'wifi', 'con-name', 'ps1console-wifi', 'ifname', '*', 'ssid', ssid, 'connection.autoconnect', 'yes', '802-11-wireless.powersave', '2'];
   if (password) args.push('wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password);
   await run('nmcli', args);
   console.log(`[console] Wi-Fi "${ssid}" saved`);

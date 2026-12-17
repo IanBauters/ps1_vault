@@ -95,4 +95,23 @@ async function waitOnline(ms) {
   }
 }
 
-module.exports = { onlineAddress, scan, startHotspot, stopHotspot, waitOnline, splitTerse, HOTSPOT_IP };
+/** Power saving off on the saved Wi-Fi and on the chip itself: the Pi 3's Wi-Fi drops out with it on. */
+async function powerSaveOff() {
+  await run('nmcli', ['connection', 'modify', 'ps1console-wifi', '802-11-wireless.powersave', '2']).catch(() => {});
+  const dev = await wifiDevice();
+  if (dev) await run('iw', ['dev', dev, 'set', 'power_save', 'off']).catch(() => {});
+}
+
+/** Ask NetworkManager to bring the saved Wi-Fi back up. */
+async function reconnect() {
+  try {
+    await run('nmcli', ['radio', 'wifi', 'on']).catch(() => {});
+    await run('nmcli', ['connection', 'up', 'ps1console-wifi'], { timeout: 45000 });
+    return true;
+  } catch (e) {
+    console.warn('[console] Wi-Fi reconnect:', String(e.stderr || e.message).trim().split('\n').pop());
+    return false;
+  }
+}
+
+module.exports = { onlineAddress, scan, startHotspot, stopHotspot, waitOnline, splitTerse, powerSaveOff, reconnect, HOTSPOT_IP };

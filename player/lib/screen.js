@@ -113,6 +113,34 @@ function svgFor(sc) {
         ${sc.message ? `<text x="${M + 20}" y="820" font-size="30" fill="#f0a060" font-family="${FONT}">${esc(sc.message)}</text>` : ''}
         <rect x="${W - M - 520}" y="250" width="520" height="520" rx="28" fill="#ffffff"/>`;
       break;
+    case 'pair': {
+      // pairing: the code you type in the vault, digits spaced like the vault shows them
+      const code = String(sc.code || '').replace(/(\d{3})(\d{3})/, '$1 $2');
+      main = head('Add this console to your vault', 330, 64) +
+        sub('In the vault, open Console and press Add console. Then type:', 420) +
+        `<text x="${W / 2}" y="610" font-size="170" font-weight="700" text-anchor="middle" letter-spacing="12" fill="${INK}" font-family="${FONT}">${esc(code)}</text>` +
+        sub(sc.vault || '', 720, 32, ACC) + sub(sc.message || 'The code changes every 10 minutes', 790, 30, DIM);
+      break;
+    }
+    case 'pin': {
+      const code = String(sc.code || '').replace(/(\d{3})(\d{3})/, '$1 $2');
+      main = head('Change the console settings', 360, 64) + sub('Type this code on the settings page:', 440) +
+        `<text x="${W / 2}" y="620" font-size="170" font-weight="700" text-anchor="middle" letter-spacing="12" fill="${INK}" font-family="${FONT}">${esc(code)}</text>` +
+        sub('Valid for 5 minutes. Put a disc on to go back.', 720, 30, DIM);
+      break;
+    }
+    case 'offline':
+      // a calm screen: this fixes itself most of the time
+      main = `<g transform="translate(${W / 2} 380)" fill="none" stroke="${SUB}" stroke-width="16" stroke-linecap="round">
+        <path d="M-120 -30 A170 170 0 0 1 120 -30"/><path d="M-75 15 A105 105 0 0 1 75 15"/><circle cx="0" cy="60" r="12" fill="${SUB}" stroke="none"/></g>` +
+        head(sc.message || 'The Wi-Fi connection is gone') + sub(sc.hint || 'Reconnecting by itself…');
+      break;
+    case 'novault':
+      main = disc(W / 2, 380, 160) + head(sc.message || 'Can’t reach the vault') + sub(sc.hint || 'Check that the NAS is on. The console keeps trying.');
+      break;
+    case 'removed':
+      main = disc(W / 2, 380, 160) + head('This console was removed from the vault') + sub('Add it again: the next screen shows a new code');
+      break;
     case 'boot':
       main = disc(W / 2, H / 2, 120);
       break;
