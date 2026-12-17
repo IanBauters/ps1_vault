@@ -74,24 +74,30 @@ final class Model: ObservableObject {
     var canRip: Bool { running == nil && drive?.bsdName != nil && !(drive?.blank ?? true) }
 
     func rip() {
-        guard let disk = drive?.bsdName, let redumper = Tools.url("redumper") else {
+        guard let disk = drive?.bsdName, Tools.url("redumper") != nil else {
             fail("redumper is missing from the app")
             return
         }
         start(.rip)
+        say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
+        fullRip(disk: disk)
+    }
+
+    private func fullRip(disk: String) {
+        guard let redumper = Tools.url("redumper") else { return }
+        sectorErrors = 0
         let name = safeName(ripName)
         let dir = ripFolder.appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         say("Ripping \(drive?.name ?? "") \(disk) to \(dir.path)")
-        // the disc is mounted by macOS; redumper needs the drive to itself
-        say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
-        let args = ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--retries=20", "--overwrite", "--verbose"]
+        // drives redumper doesn't know (like the Pioneer): let it work out how this drive returns sectors
+        let args = ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--drive-type=GENERIC", "--auto-detect", "--retries=20", "--overwrite", "--verbose"]
         say("redumper " + args.joined(separator: " "))
         launch(redumper, args) { [weak self] code in
             guard let self else { return }
             self.readRedumperLog(dir.appendingPathComponent("\(name).log"))
             if self.sectorErrors > 1000 {
-                self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. Run Test drive and send the report.")
+                self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. The report has the details.")
             } else if code == 0 {
                 self.finish(true, "Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(dir.path)")
             } else {
