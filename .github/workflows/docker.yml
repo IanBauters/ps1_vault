@@ -41,6 +41,12 @@ jobs:
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
 
+      - name: Signing key
+        # a file, not an inline secret: the key spans several lines
+        run: printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update_key.pem"
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -53,7 +59,7 @@ jobs:
             VAULT_COMMIT=${{ github.sha }}
             VAULT_BUILD_DATE=${{ steps.meta.outputs.date }}
             UPDATE_KEY_ID=${{ steps.meta.outputs.keyid }}
-          secrets: |
-            update_key=${{ secrets.UPDATE_SIGNING_KEY }}
+          secret-files: |
+            update_key=${{ runner.temp }}/update_key.pem
           cache-from: type=gha
           cache-to: type=gha,mode=max

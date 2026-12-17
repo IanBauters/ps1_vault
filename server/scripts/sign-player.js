@@ -18,7 +18,17 @@ if (!key) {
   console.warn('[sign] no signing key: the console software is NOT signed');
   process.exit(0);
 }
-const sig = crypto.sign(null, fs.readFileSync(out), crypto.createPrivateKey(key)).toString('base64');
+// the key may arrive with its line breaks lost (pasted into a web form): put the PEM back together
+const body = key.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, '').replace(/\s+/g, '');
+const pem = `-----BEGIN PRIVATE KEY-----\n${(body.match(/.{1,64}/g) || []).join('\n')}\n-----END PRIVATE KEY-----\n`;
+let priv;
+try {
+  priv = crypto.createPrivateKey(pem);
+} catch (e) {
+  console.error('[sign] the signing key in UPDATE_SIGNING_KEY is not a valid private key:', e.message);
+  process.exit(1);
+}
+const sig = crypto.sign(null, fs.readFileSync(out), priv).toString('base64');
 // check against the public key the consoles carry, so a wrong secret is caught here and not on the Pi
 const pub = crypto.createPublicKey(fs.readFileSync(require('path').join(dir, 'lib', 'update-key.pem')));
 if (!crypto.verify(null, fs.readFileSync(out), pub, Buffer.from(sig, 'base64'))) {
