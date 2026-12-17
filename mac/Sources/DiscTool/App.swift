@@ -91,8 +91,11 @@ struct RipPanel: View {
                     Text("Reads every sector exactly, corrects the drive's offset and keeps the music tracks.")
                         .font(.callout).foregroundStyle(.secondary)
                     Spacer()
-                    if m.running == .rip { Button("Stop") { m.stop() } }
-                    else { Button("Rip disc") { m.rip() }.keyboardShortcut(.defaultAction).disabled(!m.canRip) }
+                    if m.running == .rip || m.running == .test { Button("Stop") { m.stop() } }
+                    else {
+                        Button("Test drive") { m.testDrive() }.disabled(!m.canRip)
+                        Button("Rip disc") { m.rip() }.keyboardShortcut(.defaultAction).disabled(!m.canRip)
+                    }
                 }
             }
             .padding(6)
@@ -143,7 +146,7 @@ struct StatusPanel: View {
             if let kind = m.running {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(kind == .rip ? "Ripping…" : kind == .burn ? (m.simulate ? "Test burning…" : "Burning…") : "Checking the burned disc…").font(.headline)
+                    Text(kind == .test ? "Testing the drive…" : kind == .rip ? "Ripping…" : kind == .burn ? (m.simulate ? "Test burning…" : "Burning…") : "Checking the burned disc…").font(.headline)
                 }
                 if !m.progress.isEmpty { Text(m.progress).font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
             } else if let o = m.outcome {

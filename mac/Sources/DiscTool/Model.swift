@@ -10,7 +10,7 @@ struct Track: Identifiable, Equatable {
     let sha1: String
 }
 
-enum JobKind: String { case rip = "Rip", burn = "Burn", check = "Check" }
+enum JobKind: String { case rip = "Rip", burn = "Burn", check = "Check", test = "Drive test" }
 
 @MainActor
 final class Model: ObservableObject {
@@ -34,6 +34,7 @@ final class Model: ObservableObject {
     @Published var checkAfter = true
 
     private var run: ToolRun?
+    private var sectorErrors = 0
     private var timer: Timer?
     private var burnedFrom: [Track] = []
 
@@ -55,6 +56,14 @@ final class Model: ObservableObject {
         if line.contains("%") && (line.contains("LBA") || line.contains("progress") || line.contains("/")) && line.count < 160 {
             progress = line.trimmingCharacters(in: .whitespaces)
             return
+        }
+        // one line per failed sector would bury everything else: keep the first few, count the rest
+        if line.contains("] SCSI error") || line.contains("] C2 error") {
+            sectorErrors += 1
+            if sectorErrors > 20 {
+                if sectorErrors % 5000 == 0 { log.append("… \(sectorErrors) sector errors so far") }
+                return
+            }
         }
         log.append(line)
         if log.count > 5000 { log.removeFirst(log.count - 5000) }
@@ -81,11 +90,29 @@ final class Model: ObservableObject {
         launch(redumper, args) { [weak self] code in
             guard let self else { return }
             self.readRedumperLog(dir.appendingPathComponent("\(name).log"))
-            if code == 0 {
+            if self.sectorErrors > 1000 {
+                self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. Run Test drive and send the report.")
+            } else if code == 0 {
                 self.finish(true, "Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(dir.path)")
             } else {
                 self.finish(false, "redumper stopped with code \(code). The report has the details.")
             }
+        }
+    }
+
+    /// redumper's own check of an unknown drive: which read commands it accepts.
+    func testDrive() {
+        guard let disk = drive?.bsdName, let redumper = Tools.url("redumper") else {
+            fail("Put a PS1 disc in the drive first")
+            return
+        }
+        start(.test)
+        say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
+        say(Tools.capture(redumper.path, ["--version"]).trimmingCharacters(in: .whitespacesAndNewlines))
+        let args = ["drive::test", "--drive=\(disk)", "--verbose"]
+        say("redumper " + args.joined(separator: " "))
+        launch(redumper, args) { [weak self] code in
+            self?.finish(code == 0, code == 0 ? "Drive test done. Save the report and send it." : "The drive test stopped with code \(code). Save the report and send it.")
         }
     }
 
@@ -222,6 +249,7 @@ final class Model: ObservableObject {
         progress = ""
         tracks = []
         findings = []
+        sectorErrors = 0
         log.append("")
         log.append("=== \(kind.rawValue) · \(Date().formatted(date: .abbreviated, time: .standard)) ===")
     }
@@ -261,6 +289,7 @@ final class Model: ObservableObject {
                  "User is admin: \(Tools.capture("/usr/bin/id", ["-Gn"]).split(separator: " ").contains("admin") ? "yes" : "no")",
                  ""]
         if let outcome { r += ["Outcome: \(outcome)", ""] }
+        if sectorErrors > 0 { r += ["Sector errors: \(sectorErrors)", ""] }
         if !tracks.isEmpty { r += ["Tracks:"] + tracks.map { "  \($0.name)  \($0.size) bytes  sha1 \($0.sha1)" } + [""] }
         if !findings.isEmpty { r += ["Worth noting:"] + findings.map { "  " + $0 } + [""] }
         r += ["Full log:"] + log
