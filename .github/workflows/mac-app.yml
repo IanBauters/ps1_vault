@@ -42,9 +42,9 @@ jobs:
           echo "cdrdao source: $URL"
           mkdir -p build-cdrdao && curl -sL "$URL" | tar -xj -C build-cdrdao --strip-components=1 || (curl -sL "$URL" -o c.tar && tar -xf c.tar -C build-cdrdao --strip-components=1)
           cd build-cdrdao
-          export MACOSX_DEPLOYMENT_TARGET=13.0 CFLAGS="-mmacosx-version-min=13.0" CXXFLAGS="-mmacosx-version-min=13.0" LDFLAGS="-mmacosx-version-min=13.0" LIBS="-liconv"
+          export MACOSX_DEPLOYMENT_TARGET=13.0 CFLAGS="-mmacosx-version-min=13.0" CXXFLAGS="-mmacosx-version-min=13.0" LDFLAGS="-mmacosx-version-min=13.0"
           [ -x configure ] || autoreconf -fi
-          ./configure --without-lame --without-ogg-support --without-mp3-support --without-xdao --without-gcdmaster --disable-dependency-tracking
+          am_cv_func_iconv_works=yes ./configure --without-lame --without-ogg-support --without-mp3-support --without-xdao --without-gcdmaster --disable-dependency-tracking
           make -j4 -C trackdb && make -j4 -C dao
           cd ..
           mkdir -p tools/cdrdao/bin
