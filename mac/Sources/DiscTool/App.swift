@@ -42,7 +42,7 @@ struct ContentView: View {
                 if mode == .rip { RipPanel() } else { BurnPanel() }
             }
 
-            if m.running != nil || m.outcome != nil { StatusPanel() }
+            if m.running != nil || m.outcome != nil || m.unfinished != nil { StatusPanel() }
             LogPanel()
         }
         .padding(20)
@@ -63,6 +63,10 @@ struct DriveHeader: View {
                 Text(discLine).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
+            if m.drive?.discType.isEmpty == false {
+                Button { m.eject() } label: { Label("Eject", systemImage: "eject") }
+                    .disabled(m.running != nil)
+            }
         }
     }
     var discLine: String {
@@ -141,6 +145,7 @@ struct BurnPanel: View {
 
 struct StatusPanel: View {
     @EnvironmentObject var m: Model
+    @State private var confirmFinish = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let kind = m.running {
@@ -164,6 +169,27 @@ struct StatusPanel: View {
                 DisclosureGroup("What redumper noticed (\(m.findings.count))") {
                     ScrollView { Text(m.findings.joined(separator: "\n")).font(.system(.caption, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                         .frame(maxHeight: 120)
+                }
+            }
+            if m.running == nil, let u = m.unfinished {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Unfinished rip: \(u.name)").font(.subheadline.weight(.semibold))
+                    Text("Everything else is saved. Clean the disc (straight lines from the centre outwards), put it back, and retry only the sectors that failed. That takes minutes, not hours.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Retry bad sectors") { m.retryBadSectors() }.keyboardShortcut(.defaultAction).disabled(m.drive?.bsdName == nil)
+                        Button("Finish anyway…") { confirmFinish = true }
+                        Spacer()
+                        Button("Forget it") { m.unfinished = nil }.buttonStyle(.link)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+                .alert("Finish with unreadable sectors?", isPresented: $confirmFinish) {
+                    Button("Finish anyway", role: .destructive) { m.finishAnyway() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("The sectors that couldn't be read are left empty. The game may still play, or it may freeze where they're needed. The vault will show this copy as not verified.")
                 }
             }
             if m.running == nil {

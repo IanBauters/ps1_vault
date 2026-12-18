@@ -96,14 +96,115 @@ final class Model: ObservableObject {
         launch(redumper, args) { [weak self] code in
             guard let self else { return }
             self.readRedumperLog(dir.appendingPathComponent("\(name).log"))
+            let order = self.log.reversed().first { $0.contains("auto-detected sector order:") }?
+                .components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces) ?? "DATA_SUB"
             if self.sectorErrors > 1000 {
                 self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. The report has the details.")
+            } else if code != 0 && self.log.suffix(30).contains(where: { $0.contains("data errors detected") }) {
+                // a few sectors couldn't be read: everything else is saved, so only those need another try
+                self.unfinished = UnfinishedRip(folder: dir.path, name: name, order: order)
+                self.finish(false, "\(self.badSectorsLeft() ?? 0) sector\(self.badSectorsLeft() == 1 ? "" : "s") couldn't be read. Clean the disc, then press Retry bad sectors.")
             } else if code == 0 {
+                self.unfinished = nil
                 self.finish(true, "Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(dir.path)")
             } else {
                 self.finish(false, "redumper stopped with code \(code). The report has the details.")
             }
         }
+    }
+
+    // MARK: unfinished rips: retry the bad sectors, or finish anyway
+
+    struct UnfinishedRip: Codable, Equatable {
+        var folder: String
+        var name: String
+        var order: String
+    }
+
+    /// Kept between launches: you may well quit the app to clean the disc.
+    @Published var unfinished: UnfinishedRip? = {
+        guard let d = UserDefaults.standard.data(forKey: "unfinishedRip") else { return nil }
+        return try? JSONDecoder().decode(UnfinishedRip.self, from: d)
+    }() {
+        didSet {
+            if let u = unfinished, let d = try? JSONEncoder().encode(u) { UserDefaults.standard.set(d, forKey: "unfinishedRip") }
+            else { UserDefaults.standard.removeObject(forKey: "unfinishedRip") }
+        }
+    }
+
+    /// From redumper's last "errors detected … sectors: {SKIP: n" line.
+    func badSectorsLeft() -> Int? {
+        guard let line = log.reversed().first(where: { $0.contains("errors detected") && $0.contains("SKIP:") }),
+              let r = line.range(of: #"SKIP: (\d+)"#, options: .regularExpression) else { return nil }
+        return Int(line[r].replacingOccurrences(of: "SKIP: ", with: ""))
+    }
+
+    /// Reads only the sectors that failed, slowly and patiently, then makes the .bin/.cue.
+    func retryBadSectors() {
+        guard let u = unfinished, let disk = drive?.bsdName, let redumper = Tools.url("redumper") else {
+            fail("Put the same disc back in the drive first")
+            return
+        }
+        start(.rip)
+        say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
+        say("Retrying only the sectors that failed, at 4× and up to 100 times each…")
+        let place = ["--image-path=\(u.folder)", "--image-name=\(u.name)"]
+        chain(redumper, [
+            ["refine", "--drive=\(disk)"] + place + ["--drive-type=GENERIC", "--drive-sector-order=\(u.order)", "--speed=4", "--retries=100", "--verbose"],
+            ["split"] + place + ["--overwrite"],
+            ["hash"] + place,
+            ["info"] + place,
+        ]) { [weak self] ok in
+            guard let self else { return }
+            self.readRedumperLog(URL(fileURLWithPath: u.folder).appendingPathComponent("\(u.name).log"))
+            if ok {
+                self.unfinished = nil
+                self.finish(true, "All sectors read. Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(u.folder)")
+            } else {
+                let left = self.badSectorsLeft()
+                self.finish(false, "\(left.map(String.init) ?? "Some") sector\(left == 1 ? "" : "s") still couldn't be read. Clean or polish the disc and retry, or finish anyway.")
+            }
+        }
+    }
+
+    /// Makes the .bin/.cue with the unreadable sectors left empty. Not a verified copy.
+    func finishAnyway() {
+        guard let u = unfinished, let redumper = Tools.url("redumper") else { return }
+        start(.rip)
+        say("Finishing the rip with the unreadable sectors left empty. This copy can't be Redump verified.")
+        let place = ["--image-path=\(u.folder)", "--image-name=\(u.name)"]
+        chain(redumper, [
+            ["split"] + place + ["--force-split", "--overwrite"],
+            ["hash"] + place,
+            ["info"] + place,
+        ]) { [weak self] ok in
+            guard let self else { return }
+            self.readRedumperLog(URL(fileURLWithPath: u.folder).appendingPathComponent("\(u.name).log"))
+            if ok {
+                self.unfinished = nil
+                self.finish(false, "Finished with gaps: \(u.folder). Try whether it plays; the vault will show it as not verified.")
+            } else {
+                self.finish(false, "Couldn't finish the rip. The report has the details.")
+            }
+        }
+    }
+
+    /// Runs redumper steps one after another; stops at the first that fails.
+    private func chain(_ tool: URL, _ steps: [[String]], done: @escaping (Bool) -> Void) {
+        guard let first = steps.first else { return done(true) }
+        say("redumper " + first.joined(separator: " "))
+        launch(tool, first) { [weak self] code in
+            guard let self else { return }
+            if code != 0 || self.running == nil { return done(false) }
+            self.chain(tool, Array(steps.dropFirst()), done: done)
+        }
+    }
+
+    func eject() {
+        guard running == nil else { return }
+        let out = Tools.capture("/usr/bin/drutil", ["eject"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !out.isEmpty { say(out) }
+        refreshDriveForced()
     }
 
     /// redumper's own check of an unknown drive: which read commands it accepts.
