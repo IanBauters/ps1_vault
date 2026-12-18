@@ -183,7 +183,7 @@ final class Vault {
             let o = try await send(try request("GET", "/api/jobs/\(id)"))
             switch o["status"] as? String {
             case "done": return o["result"] as? [String: Any] ?? [:]
-            case "failed", "error": throw VaultError(message: o["error"] as? String ?? "The import failed")
+            case "failed", "error": throw VaultError(message: (o["message"] as? String).flatMap { $0.isEmpty ? nil : "The vault couldn't import it: \($0)" } ?? "The import failed")
             default:
                 if let m = o["message"] as? String, !m.isEmpty { step(m) }
                 try await Task.sleep(nanoseconds: 2_000_000_000)

@@ -22,6 +22,10 @@ The stylesheet, layout and most icons are shared with Arca (IanBauters/arca). Th
 
 chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript (AGPL), installed from Ubuntu packages.
 
+## Barcodes
+
+Barcodes on your case scans are read with [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT), a build of [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp) (Apache-2.0), on the NAS without going online. Barcodes per disc are also read from [redump.org](http://redump.org) disc pages.
+
 ## PlayStation DataCenter
 
 Game information, covers and screenshots are fetched at runtime from [psxdatacenter.com](https://psxdatacenter.com) and stored only on your own NAS. The site states its content may be reused as long as the source is mentioned; the vault shows "PlayStation DataCenter" next to everything it fetched. Covers and screenshots remain the property of their owners.

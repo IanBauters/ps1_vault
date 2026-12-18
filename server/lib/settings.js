@@ -63,7 +63,8 @@ function rematchAll() {
       store.run('UPDATE dumps SET redump_name = ?, verified = ? WHERE id = ?', name, verified, d.id);
       updated++;
     }
-    for (const t of tracks) store.run('UPDATE tracks SET matched = ? WHERE dump_id = ? AND sha1 = ?', store.get('SELECT 1 x FROM redump WHERE sha1 = ?', t.sha1) ? 1 : 0, d.id, t.sha1);
+    const known = new Set(best ? store.all('SELECT sha1 FROM redump WHERE game = ?', best.game).map((r) => r.sha1) : []);
+    for (const t of tracks) store.run('UPDATE tracks SET matched = ? WHERE dump_id = ? AND sha1 = ?', known.has(t.sha1) ? 1 : 0, d.id, t.sha1);
   }
   return updated;
 }

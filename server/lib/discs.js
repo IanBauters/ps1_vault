@@ -27,13 +27,14 @@ function matchRedump(trackHashes) {
     for (const r of rows) {
       if (!games.has(r.game)) games.set(r.game, { game: r.game, serial: r.serial, hits: 0 });
       games.get(r.game).hits++;
-      t.matched = 1;
     }
   }
   const best = [...games.values()].sort((a, b) => b.hits - a.hits)[0];
   if (!best) return null;
-  const total = store.get('SELECT COUNT(*) AS n FROM redump WHERE game = ?', best.game).n;
-  return { ...best, verified: best.hits === trackHashes.length && total === trackHashes.length };
+  // Only tracks that really are in this Redump entry count as a match.
+  const known = new Set(store.all('SELECT sha1 FROM redump WHERE game = ?', best.game).map((r) => r.sha1));
+  for (const t of trackHashes) t.matched = known.has(t.sha1) ? 1 : 0;
+  return { ...best, total: known.size, verified: best.hits === trackHashes.length && known.size === trackHashes.length };
 }
 
 /** Copy a cue/bin set into the masters folder, hash it and identify it. Reuses an identical existing dump. */
@@ -56,7 +57,7 @@ async function importCue(cuePath, ctx = { progress() {} }, { sbi } = {}) {
   const trackRows = [];
   for (const h of hashes) for (const t of h.file.tracks) trackRows.push({ ...h, number: t.number, type: t.type, matched: 0 });
   const hit = matchRedump(hashes);
-  if (hit) for (const r of trackRows) r.matched = 1;
+  for (const r of trackRows) r.matched = r.matched || (hashes.find((h) => h.sha1 === r.sha1)?.matched ? 1 : 0);
   const cnf = readSystemCnf(cue.files[0].path);
   const serial = cnf?.serial || (hit?.serial ? hit.serial.split(',')[0].trim() : null);
 

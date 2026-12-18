@@ -555,6 +555,24 @@ const ago = (d) => { if (!d) return 'never'; const t = new Date(d.includes('T') 
 function hashHue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
 function initials(n) { const w = String(n).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => !/^(the|of|and|a)$/i.test(w)).filter(Boolean); return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase(); }
 function gradFor(name, franchise) { const h = (frOf(franchise).hue + hashHue(name) % 50 - 25 + 360) % 360; return `linear-gradient(150deg, hsl(${h} 70% 58%), hsl(${(h + 28) % 360} 65% 40%))`; }
+/** Every data track matches Redump, only music tracks differ. */
+function dataOnly(d) {
+  return !!d.redumpName && d.tracks.some(t => t.matched) && d.tracks.every(t => t.matched || t.type === 'AUDIO');
+}
+function discBadge(d) {
+  if (d.verified) return '<span class="pill good">Bit-perfect</span>';
+  if (dataOnly(d)) return '<span class="pill good">Data verified</span>';
+  return '<span class="pill warn">Unverified</span>';
+}
+/** Barcodes with where they came from: your box first, then other editions. */
+function barcodeList(e) {
+  const info = e.barcodeInfo || e.barcodes.map(b => ({ barcode: b, source: 'own' }));
+  const fromBox = info.some(x => x.source === 'scan');
+  const label = (x) => x.source === 'scan' ? 'your box' : ['own', 'phone'].includes(x.source) ? 'added by you' : fromBox ? 'other edition' : x.source === 'redump' ? 'Redump' : x.source === 'psxdc' ? 'DataCenter' : '';
+  const list = info.map(x => `<span class="mono">${esc(x.barcode)}</span>${label(x) ? ` <span class="hint">(${label(x)})</span>` : ''}`).join(' · ');
+  const odd = info.find(x => x.source === 'scan' && !x.known);
+  return list + (odd ? `<br><span style="color:var(--warn)">${ic('info', 'i" style="width:13px;height:13px;vertical-align:-2px')} The barcode on your scan isn't on Redump or PlayStation DataCenter. Worth a quick check.</span>` : '');
+}
 const edName = (e) => [e.region, e.label].filter(Boolean).join(' · ') || 'Edition';
 function coverHTML(g, size = 'card') {
   if (g.cover) return `<img src="${esc(g.cover)}" alt="" loading="lazy">`;
@@ -1125,7 +1143,7 @@ function editionCard(e, g) {
     <div class="ver-h">
       <h4>${esc(edName(e))}</h4>
       ${e.serial ? `<span class="hint mono">${esc(e.serial)}</span>` : ''}
-      ${!e.owned ? '<span class="pill warn">Still looking for it</span>' : e.discs.length ? (verified ? '<span class="pill good">Redump verified</span>' : '<span class="pill warn">Not verified</span>') : '<span class="pill grey">Not ripped</span>'}
+      ${!e.owned ? '<span class="pill warn">Still looking for it</span>' : e.discs.length ? (verified ? '<span class="pill good">Redump verified</span>' : e.discs.every(d => d.verified || dataOnly(d)) ? '<span class="pill good">Data verified</span>' : '<span class="pill warn">Not verified</span>') : '<span class="pill grey">Not ripped</span>'}
       <span class="tools">
         <button class="ibtn" data-act="upload" data-id="${e.id}" aria-label="Upload" title="Upload a rip, scans or booklet">${ic('upload')}</button>
         <button class="ibtn" data-act="edit-edition" data-id="${e.id}" aria-label="Edit edition" title="Edit edition">${ic('edit')}</button>
@@ -1133,7 +1151,7 @@ function editionCard(e, g) {
       </span>
     </div>
     ${e.notes ? `<p class="notes">${esc(e.notes)}</p>` : ''}
-    <p class="codes">${ic('scan')}<span>${(e.barcodes || []).length ? e.barcodes.map(b => `<span class="mono">${esc(b)}</span>`).join(' · ') : '<span class="hint">No barcode yet: the phone app can’t recognise this case</span>'}</span><button class="link" data-act="edit-barcodes" data-id="${e.id}">${(e.barcodes || []).length ? 'Edit' : 'Add'}</button></p>
+    <p class="codes">${ic('scan')}<span>${(e.barcodes || []).length ? barcodeList(e) : '<span class="hint">No barcode yet: the phone app can’t recognise this case</span>'}</span><button class="link" data-act="edit-barcodes" data-id="${e.id}">${(e.barcodes || []).length ? 'Edit' : 'Add'}</button></p>
     ${e.discs.length ? `<div class="files">
         ${dlRow('bincue', 'disc', 'Disc', `BIN/CUE${e.discs.some(d => d.sbi) ? ' + SBI' : ''} · for burning · ${fmtSize(e.discs.reduce((n, d) => n + d.size, 0))}`, true)}
         ${dlRow('pbp', 'handheld', 'PSP', `EBOOT.PBP${e.discs.length > 1 ? ' · all discs in one' : ''}`, e.downloads.pbpReady)}
@@ -1162,12 +1180,13 @@ function sidePanels(g) {
       <button class="btn soft sm" data-act="booklet" data-id="${e.id}">${ic('book')} Read</button>${e.booklet ? `<a class="btn ghost sm" href="${esc(e.booklet)}" download>${ic('doc')} PDF/A</a>` : ''}</div>` : ''}
     <div class="panel"><div class="panel-h"><h3>Disc check</h3></div>
       ${tabs}
-      ${e.discs.length ? e.discs.map(d => `<div class="compat"><div><b>${e.discs.length > 1 ? `Disc ${d.no}` : esc(d.serial || 'Disc')}</b><span>${esc(d.redumpName || 'Not found in the Redump list')}</span></div>${d.verified ? '<span class="pill good">Bit-perfect</span>' : '<span class="pill warn">Unverified</span>'}</div>
+      ${e.discs.length ? e.discs.map(d => `<div class="compat"><div><b>${e.discs.length > 1 ? `Disc ${d.no}` : esc(d.serial || 'Disc')}</b><span>${esc(d.redumpName || 'Not found in the Redump list')}</span></div>${discBadge(d)}</div>
+        ${!d.verified && dataOnly(d) ? `<div class="tip">${ic('info')}<span><b>The game data is bit-perfect; ${d.tracks.filter(t => !t.matched).length === 1 ? 'one music track differs' : 'some music tracks differ'}.</b> The game plays exactly like the original. Music tracks usually differ when the drive reads them a few samples early or late.</span></div>` : ''}
         ${d.libcrypt && !d.sbi ? `<div class="tip warn">${ic('info')}<span><b>LibCrypt protected, SBI missing.</b> Without it the game can freeze later on. Get the SBI from this disc's page on redump.org, then <button class="link" style="font-size:inherit" data-act="add-sbi" data-id="${d.dumpId}">add it here</button>.</span></div>` : ''}
         ${d.libcrypt && d.sbi ? `<div class="hint" style="margin:-2px 0 8px">${ic('check')} LibCrypt protected · SBI included</div>` : ''}
         <details class="khist"><summary>${d.tracks.length} track${d.tracks.length === 1 ? '' : 's'}${d.sbi ? ' · SBI included' : ''}</summary>
           ${d.libcrypt || d.sbi ? '' : `<button class="link" style="margin:0 0 8px" data-act="add-sbi" data-id="${d.dumpId}">Add an SBI file</button>`}
-          <table class="trk">${d.tracks.map(t => `<tr><td>${t.number}</td><td><b style="font-weight:500">${esc(t.type === 'AUDIO' ? 'Audio' : 'Data')}</b> · ${fmtSize(t.size)} · CRC ${esc(t.crc32)} ${t.matched ? '<span class="pill good" style="padding:1px 7px">Match</span>' : ''}<br><button class="hash" data-act="copy" data-text="${t.sha1}">sha1 ${t.sha1}</button></td></tr>`).join('')}</table>
+          <table class="trk">${d.tracks.map(t => `<tr><td>${t.number}</td><td><b style="font-weight:500">${esc(t.type === 'AUDIO' ? 'Audio' : 'Data')}</b> · ${fmtSize(t.size)} · CRC ${esc(t.crc32)} ${t.matched ? '<span class="pill good" style="padding:1px 7px">Match</span>' : d.redumpName ? '<span class="pill warn" style="padding:1px 7px">Differs</span>' : ''}<br><button class="hash" data-act="copy" data-text="${t.sha1}">sha1 ${t.sha1}</button></td></tr>`).join('')}</table>
           <button class="link" style="margin-top:8px;color:var(--bad)" data-act="unlink" data-id="${e.id}" data-no="${d.no}">Unlink from this edition</button></details>`).join('')
         : '<p class="hint" style="margin:0">No disc ripped for this edition yet.</p>'}
       ${e.discs.length && !e.downloads.loader ? `<div class="tip">${ic('info')}<span>The PSP file needs your loader files. <button class="link" style="font-size:inherit" data-act="go" data-v="settings">Add them in Settings</button>.</span></div>` : ''}

@@ -74,3 +74,22 @@ test('imports a scan-only zip and attaches it to the matching game', async () =>
   fs.copyFileSync(pdf, path.join(tmp, 'booklet-check.pdf'));
   console.log('TMP', tmp);
 });
+
+test('only tracks that really match Redump are marked; music off by an offset is not', async () => {
+  const src = path.join(tmp, 'src', 'Offset Rip');
+  const fx = makeFixture(src, { name: 'Offset Game (Europe)', serial: 'SLES_028.64', audioSeconds: 4 });
+  const h1 = await hashFile(fx.track1);
+  const h2 = await hashFile(fx.track2);
+  // Redump has the same data track but a different music track (as a rip at the wrong read offset gives)
+  store.run('INSERT INTO redump(game, rom, size, crc, md5, sha1, serial) VALUES(?,?,?,?,?,?,?)', 'Offset Game (Europe)', 'o (Track 1).bin', h1.size, h1.crc32, h1.md5, h1.sha1, 'SLES-02864');
+  store.run('INSERT INTO redump(game, rom, size, crc, md5, sha1, serial) VALUES(?,?,?,?,?,?,?)', 'Offset Game (Europe)', 'o (Track 2).bin', h2.size, '0', '0', 'e674b300b0ea2659994817ccb6acee97066f987f', 'SLES-02864');
+  const rep = await importSource(src);
+  const dump = store.get('SELECT * FROM dumps WHERE id = ?', rep.discs[0].dumpId);
+  assert.equal(dump.redump_name, 'Offset Game (Europe)');
+  assert.equal(dump.verified, 0);
+  const t = store.all('SELECT number, matched FROM tracks WHERE dump_id = ? ORDER BY number', dump.id);
+  assert.deepEqual(t.map((x) => x.matched), [1, 0]);
+  // a later re-check keeps it that way
+  require('../lib/settings').rematchAll();
+  assert.deepEqual(store.all('SELECT matched FROM tracks WHERE dump_id = ? ORDER BY number', dump.id).map((x) => x.matched), [1, 0]);
+});

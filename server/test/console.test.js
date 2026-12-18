@@ -368,3 +368,17 @@ test('barcodes: several per edition, taught by the phone, never stolen from anot
   // phones can't edit the list wholesale
   assert.equal((await phone('PUT', `/api/editions/${ed}/barcodes`, { barcodes: [] })).status, 403);
 });
+
+test('a job can be followed to the end, and a failure says why', async () => {
+  const store = require('../lib/db');
+  const done = Number(store.run("INSERT INTO jobs(kind, title, status, progress, message, result) VALUES('import','t','done',1,'',?)", JSON.stringify({ gameId: 1 })).lastInsertRowid);
+  const failed = Number(store.run("INSERT INTO jobs(kind, title, status, progress, message) VALUES('import','t','failed',0,'Missing file for a.cue: a.bin')").lastInsertRowid);
+  token = require('../lib/auth').apiToken();
+  const a = await api('GET', `/api/jobs/${done}`);
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  assert.equal(a.body.status, 'done');
+  assert.deepEqual(a.body.result, { gameId: 1 });
+  const b = await api('GET', `/api/jobs/${failed}`);
+  assert.equal(b.body.status, 'failed');
+  assert.match(b.body.message, /Missing file/);
+});

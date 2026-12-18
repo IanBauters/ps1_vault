@@ -16,6 +16,7 @@ const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
 const barcodes = require('./lib/barcodes');
+const redumpDisc = require('./lib/redumpdisc');
 const covers = require('./lib/covers');
 const sbi = require('./lib/sbi');
 const consoleLib = require('./lib/console');
@@ -64,6 +65,35 @@ jobs.register('verify', async (_, ctx) => {
   store.setting('last_verify', JSON.stringify({ at: new Date().toISOString(), checked: all.length, bad }));
   return { checked: all.length, bad };
 });
+/** Barcodes Redump lists for this edition's serial. */
+async function redumpBarcodes(editionId, force = false) {
+  const e = store.get('SELECT id, serial FROM editions WHERE id = ?', editionId);
+  if (!e?.serial) return [];
+  const codes = await redumpDisc.barcodesFor(e.serial, { force });
+  if (codes.length) barcodes.addFromRedump(editionId, codes);
+  return codes;
+}
+jobs.register('redump-barcodes', async (_, ctx) => {
+  const eds = store.all("SELECT id, serial FROM editions WHERE serial IS NOT NULL AND serial != ''").filter((e) => !redumpDisc.lookedUp(e.serial));
+  let added = 0;
+  for (const [i, e] of eds.entries()) {
+    ctx.progress(i / eds.length, `Barcodes from redump.org: ${e.serial}`);
+    try { added += (await redumpBarcodes(e.id)).length; } catch (err) { ctx.log(`${e.serial}: ${err.message}`); }
+  }
+  return { editions: eds.length, barcodes: added };
+});
+jobs.register('scan-barcodes', async (_, ctx) => {
+  const rows = store.all("SELECT s.id, s.edition_id, s.file, s.original FROM scans s WHERE s.kind IN ('back','inlay') AND s.source = 'own' ORDER BY s.id");
+  let found = 0;
+  for (const [i, s] of rows.entries()) {
+    ctx.progress(i / rows.length, 'Reading barcodes on your scans');
+    const dir = scans.edDir(s.edition_id);
+    const file = s.original && fs.existsSync(path.join(dir, 'orig', s.original)) ? path.join(dir, 'orig', s.original) : path.join(dir, s.file);
+    if (/\.(jpe?g|png|tiff?|webp)$/i.test(file) && (await scans.barcodeFromScan(s.edition_id, file))?.barcode) found++;
+  }
+  return { scans: rows.length, found };
+});
+
 function queueLookup(editionId, force = false) {
   const e = store.get('SELECT e.id, e.label, e.region, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', editionId);
   if (!e) return null;
@@ -71,6 +101,7 @@ function queueLookup(editionId, force = false) {
 }
 jobs.register('psxdc', async ({ editionId, force }, ctx) => {
   const r = await psxdc.lookupEdition(editionId, ctx, { force });
+  await redumpBarcodes(editionId, force).catch((e) => console.log('[redump] barcodes:', e.message));
   // no front cover from PlayStation DataCenter (or no serial): look for box art on the web
   const ed = store.get('SELECT id FROM editions WHERE id = ?', editionId);
   if (ed) {
@@ -257,7 +288,7 @@ function editionDetail(e) {
 app.get('/api/games/:id', (req, res) => {
   const g = store.get('SELECT * FROM games WHERE id = ?', id(req));
   if (!g) return res.status(404).json({ error: 'Not found' });
-  const eds = store.all('SELECT * FROM editions WHERE game_id = ? ORDER BY id', g.id).map(editionDetail).map((e) => ({ ...e, barcodes: barcodes.forEdition(e.id) }));
+  const eds = store.all('SELECT * FROM editions WHERE game_id = ? ORDER BY id', g.id).map(editionDetail).map((e) => ({ ...e, barcodes: barcodes.forEdition(e.id), barcodeInfo: barcodes.detailed(e.id) }));
   res.json({ ...g, editions: eds });
 });
 
@@ -474,7 +505,7 @@ app.post('/api/upload', upload.array('files', 500), (req, res) => {
 });
 
 app.get('/api/jobs/:id', (req, res) => {
-  const j = store.get('SELECT id, kind, title, status, progress, message, result, error, updated_at FROM jobs WHERE id = ?', id(req));
+  const j = store.get('SELECT id, kind, title, status, progress, message, result, updated_at FROM jobs WHERE id = ?', id(req));
   if (!j) return res.status(404).json({ error: 'No such job' });
   res.json({ ...j, result: j.result ? JSON.parse(j.result) : null });
 });
@@ -862,6 +893,18 @@ app.listen(config.port, () => {
     }
     store.setting('barcodes_v1', 'done');
     console.log(`[vault] barcodes: ${n} added from kept pages, ${queued} editions queued for a lookup`);
+  }
+  // once: barcodes from redump.org for every edition, and from the backs of your own scans
+  if (store.setting('barcodes_v2') !== 'done') {
+    jobs.enqueue('scan-barcodes', 'Read barcodes on your case scans', {});
+    if (psxdc.info().auto) jobs.enqueue('redump-barcodes', 'Barcodes from redump.org', {});
+    store.setting('barcodes_v2', 'done');
+  }
+  // once: per-track Redump matches, counted against the disc's own Redump entry only
+  if (store.setting('track_match_v2') !== 'done') {
+    const n = settings.rematchAll();
+    store.setting('track_match_v2', 'done');
+    console.log(`[vault] tracks re-checked against Redump (${n} discs changed)`);
   }
   // the SBI set for LibCrypt discs, once
   setTimeout(() => {

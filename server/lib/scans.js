@@ -108,6 +108,8 @@ async function addImage(editionId, srcPath, kind, page = null, { source = 'own',
   fs.writeFileSync(path.join(dir, file), display);
   await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${id}_t${ext}`));
   store.run('UPDATE scans SET file = ? WHERE id = ?', file, id);
+  // the back of your own case carries its barcode: that one becomes the edition's barcode
+  if (source === 'own' && ['back', 'inlay'].includes(kind)) await barcodeFromScan(editionId, srcPath);
   // Your own scan replaces fetched ones of the same kind, and a PlayStation DataCenter cover replaces a web one.
   const lower = source === 'own' ? ['psxdc', 'web'] : source === 'psxdc' ? ['web'] : [];
   if (lower.length && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
@@ -116,6 +118,20 @@ async function addImage(editionId, srcPath, kind, page = null, { source = 'own',
     }
   }
   return id;
+}
+
+/** Reads the barcode on a case scan and gives it to the edition. Never fails the upload. */
+async function barcodeFromScan(editionId, file) {
+  try {
+    const code = await require('./scancode').readBarcode(file);
+    if (!code) return null;
+    const r = require('./barcodes').addFromScan(editionId, code);
+    if (r?.taken) console.log(`[scans] barcode ${code} on this scan already belongs to edition ${r.taken}`);
+    return r;
+  } catch (e) {
+    console.log('[scans] could not read a barcode:', e.message);
+    return null;
+  }
 }
 
 /** Split a booklet PDF into page scans, keeping the PDF itself as the original. */
@@ -220,4 +236,4 @@ function deleteScan(id) {
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { classify, isImage, addImage, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
+module.exports = { barcodeFromScan, classify, isImage, addImage, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
