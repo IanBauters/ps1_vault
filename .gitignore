@@ -4,3 +4,6 @@ inbox/
 *.log
 .DS_Store
 mac/.build/
+android/app/build/
+android/.gradle/
+android/build/

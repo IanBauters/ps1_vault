@@ -1,0 +1,8 @@
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class be.ianbauters.ps1vault.**$$serializer { *; }
+-keepclassmembers class be.ianbauters.ps1vault.** { *** Companion; }
+-keepclasseswithmembers class be.ianbauters.ps1vault.** { kotlinx.serialization.KSerializer serializer(...); }
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

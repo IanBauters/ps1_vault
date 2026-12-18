@@ -1,0 +1,53 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+
+      - name: Signing key
+        # one key for every build, so a new version installs over the old one
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d ' \n\r' | base64 -d > "$RUNNER_TEMP/ps1vault.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ps1vault.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=ps1vault-keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: this APK is signed with a throwaway key"
+          fi
+
+      - name: Build
+        run: |
+          echo "APP_VERSION=$(cat android/VERSION)" >> "$GITHUB_ENV"
+          export APP_VERSION=$(cat android/VERSION)
+          gradle -p android :app:assembleRelease --no-daemon --stacktrace
+          ls -la android/app/build/outputs/apk/release/
+          cp android/app/build/outputs/apk/release/app-release.apk PS1-Vault.apk
+
+      - name: Publish
+        run: |
+          V=$(cat android/VERSION)
+          for TAG in "android-v$V" android; do
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" --title "PS1 Vault for Android ${TAG#android-v}" --notes "The PS1 Vault phone app: your collection, barcode scanning and the wanted list." --latest=false --prerelease
+            fi
+            gh release upload "$TAG" PS1-Vault.apk --clobber
+          done

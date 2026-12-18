@@ -1,0 +1,151 @@
+package be.ianbauters.ps1vault
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import coil.disk.DiskCache
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { PS1Theme { AppRoot() } }
+    }
+}
+
+class AppVM(app: Application) : AndroidViewModel(app) {
+    val prefs = Prefs(app)
+    val api = Api(prefs)
+    private val store = Store(app)
+
+    // covers come from the vault with the phone's key, and stay on the phone for the market
+    val images: ImageLoader = ImageLoader.Builder(app)
+        .okHttpClient(api.http)
+        .diskCache { DiskCache.Builder().directory(app.cacheDir.resolve("covers")).maxSizeBytes(200L * 1024 * 1024).build() }
+        .respectCacheHeaders(false)
+        .crossfade(true)
+        .build()
+
+    val linked = MutableStateFlow(prefs.linked)
+    val collection = MutableStateFlow(store.load())
+    val syncing = MutableStateFlow(false)
+    val online = MutableStateFlow<Boolean?>(null)
+    val message = MutableStateFlow<String?>(null)
+    val vaultName = MutableStateFlow("")
+
+    // pairing
+    val address = MutableStateFlow(prefs.address)
+    val pairCode = MutableStateFlow<String?>(null)
+    val pairError = MutableStateFlow<String?>(null)
+    private var pairJob: Job? = null
+
+    // online search for games not in the vault yet
+    val hits = MutableStateFlow<List<SearchHit>>(emptyList())
+    val searching = MutableStateFlow(false)
+
+    init { if (prefs.linked) refresh() }
+
+    fun coverUrl(path: String?) = path?.let { api.url(it) }
+
+    fun refresh() {
+        if (syncing.value) return
+        viewModelScope.launch {
+            syncing.value = true
+            try {
+                val c = api.collection()
+                collection.value = c
+                store.save(c)
+                online.value = true
+                if (vaultName.value.isEmpty()) vaultName.value = runCatching { api.hello() }.getOrDefault("")
+            } catch (e: VaultError) {
+                online.value = false
+                if (e.status == 401) unlink(e.message) // removed in the vault
+            } finally {
+                syncing.value = false
+            }
+        }
+    }
+
+    fun startPairing(addr: String) {
+        var a = addr.trim().trimEnd('/')
+        if (a.isEmpty()) return
+        if (!a.startsWith("http://") && !a.startsWith("https://")) a = "http://$a"
+        prefs.address = a
+        address.value = a
+        pairError.value = null
+        pairJob?.cancel()
+        pairJob = viewModelScope.launch {
+            while (isActive) {
+                try {
+                    val (id, secret, code) = api.pairStart()
+                    pairCode.value = code
+                    repeat(200) {
+                        delay(3000)
+                        val key = api.pairPoll(id, secret)
+                        if (key != null) {
+                            prefs.key = key
+                            pairCode.value = null
+                            linked.value = true
+                            refresh()
+                            return@launch
+                        }
+                    }
+                } catch (e: VaultError) {
+                    if (e.status == 410 || e.status == 403) continue // a fresh code
+                    pairCode.value = null
+                    pairError.value = e.message
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun cancelPairing() { pairJob?.cancel(); pairCode.value = null }
+
+    fun unlink(reason: String? = null) {
+        prefs.key = null
+        store.clear()
+        collection.value = Collection()
+        linked.value = false
+        pairError.value = reason
+    }
+
+    fun search(q: String) {
+        viewModelScope.launch {
+            if (q.trim().length < 2) { hits.value = emptyList(); return@launch }
+            searching.value = true
+            try { hits.value = api.search(q) ; online.value = true }
+            catch (e: VaultError) { message.value = e.message; online.value = false }
+            finally { searching.value = false }
+        }
+    }
+
+    /** The heart on a search result: on the wanted list, or off it again. */
+    fun toggleWanted(hit: SearchHit) {
+        viewModelScope.launch {
+            try {
+                if (hit.wanted && hit.editionId != null) api.unwant(hit.editionId) else if (!hit.owned) api.want(hit)
+                hits.value = hits.value.map { if (it.serial == hit.serial) it.copy(wanted = !hit.wanted) else it }
+                refresh()
+            } catch (e: VaultError) { message.value = if (e.status == 0) "The heart needs the vault: try again at home" else e.message }
+        }
+    }
+
+    /** The heart on a wanted edition in the library: off the list. */
+    fun unwant(e: Edition) {
+        viewModelScope.launch {
+            try { api.unwant(e.id); refresh() }
+            catch (x: VaultError) { message.value = if (x.status == 0) "The heart needs the vault: try again at home" else x.message }
+        }
+    }
+}
