@@ -15,6 +15,7 @@ const scans = require('./lib/scans');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
+const barcodes = require('./lib/barcodes');
 const covers = require('./lib/covers');
 const sbi = require('./lib/sbi');
 const consoleLib = require('./lib/console');
@@ -174,6 +175,7 @@ app.get('/api/games', (req, res) => {
   if (term) {
     const t = String(term).toLowerCase();
     const bySerial = new Set(store.all('SELECT game_id, serial, barcode FROM editions').filter((e) => [e.serial, e.barcode].some((x) => String(x || '').toLowerCase().includes(t))).map((e) => e.game_id));
+    for (const r of store.all('SELECT e.game_id, b.barcode FROM edition_barcodes b JOIN editions e ON e.id = b.edition_id')) if (r.barcode.includes(t)) bySerial.add(r.game_id);
     games = games.filter((g) => bySerial.has(g.id) || [g.title, g.developer, g.publisher].some((x) => String(x || '').toLowerCase().includes(t)));
   }
   res.json(
@@ -255,7 +257,7 @@ function editionDetail(e) {
 app.get('/api/games/:id', (req, res) => {
   const g = store.get('SELECT * FROM games WHERE id = ?', id(req));
   if (!g) return res.status(404).json({ error: 'Not found' });
-  const eds = store.all('SELECT * FROM editions WHERE game_id = ? ORDER BY id', g.id).map(editionDetail);
+  const eds = store.all('SELECT * FROM editions WHERE game_id = ? ORDER BY id', g.id).map(editionDetail).map((e) => ({ ...e, barcodes: barcodes.forEdition(e.id) }));
   res.json({ ...g, editions: eds });
 });
 
@@ -748,9 +750,10 @@ app.get('/api/collection', (req, res) => {
       (SELECT COUNT(*) FROM edition_discs x WHERE x.edition_id = e.id) AS discs,
       (SELECT COUNT(*) FROM edition_discs x JOIN dumps d ON d.id = x.dump_id WHERE x.edition_id = e.id AND d.verified = 1) AS verified_discs
     FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title`);
+  const codes = barcodes.all();
   res.json({
     updated: new Date().toISOString(),
-    editions: rows.map((r) => ({ ...r, owned: !!r.owned, verified: r.discs > 0 && r.verified_discs === r.discs, cover: consoleLib.coverUrl(r.id) })),
+    editions: rows.map((r) => ({ ...r, owned: !!r.owned, verified: r.discs > 0 && r.verified_discs === r.discs, cover: consoleLib.coverUrl(r.id), barcodes: [...(codes.get(r.id) || [])] })),
   });
 });
 
@@ -797,6 +800,31 @@ app.post('/api/phone/wanted', (req, res) => {
   if (psxdc.info().auto && serial) queueLookup(editionId); // cover and details, when online
   res.json({ editionId, owned: false, wanted: true });
 });
+// "I have this": the phone teaches the vault a case's barcode
+app.post('/api/phone/barcode', (req, res) => {
+  const editionId = Number(req.body?.editionId);
+  const code = barcodes.clean(req.body?.barcode);
+  if (!store.get('SELECT 1 x FROM editions WHERE id = ?', editionId)) return res.status(404).json({ error: 'No such edition' });
+  if (code.length < 8 || code.length > 14) return res.status(400).json({ error: 'That isn’t a barcode' });
+  const other = barcodes.find(code);
+  if (other && other !== editionId) {
+    const o = store.get('SELECT g.title, e.region, e.label FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', other);
+    return res.status(409).json({ error: `That barcode already belongs to ${o.title} (${[o.region, o.label].filter(Boolean).join(' ')})` });
+  }
+  res.json({ ok: true, barcodes: barcodes.add(editionId, code, 'phone') });
+});
+
+// barcodes by hand, on the game page
+app.get('/api/editions/:id/barcodes', (req, res) => res.json(barcodes.forEdition(id(req))));
+app.put('/api/editions/:id/barcodes', (req, res) => {
+  const list = [].concat(req.body?.barcodes || []);
+  for (const b of list) {
+    const other = barcodes.find(b);
+    if (other && other !== id(req)) return res.status(409).json({ error: `${barcodes.clean(b)} already belongs to another edition` });
+  }
+  res.json({ barcodes: barcodes.set(id(req), list) });
+});
+
 // …and take it off again (only a wanted entry: nothing you own, nothing with files)
 app.delete('/api/phone/wanted/:id', (req, res) => {
   const e = store.get('SELECT owned FROM editions WHERE id = ?', id(req));
@@ -825,6 +853,16 @@ app.listen(config.port, () => {
     if (psxdc.info().auto && covers.info().missing) jobs.enqueue('covers-missing', 'Find covers for games without one', {});
   };
   setTimeout(missingCovers, 60 * 1000).unref();
+  // once: every barcode from PlayStation DataCenter pages already kept, and a lookup for editions never looked up
+  if (store.setting('barcodes_v1') !== 'done') {
+    const n = barcodes.backfillFromPages();
+    let queued = 0;
+    if (psxdc.info().auto) {
+      for (const e of store.all("SELECT e.id FROM editions e WHERE e.serial IS NOT NULL AND e.serial != '' AND NOT EXISTS (SELECT 1 FROM psxdc_pages p WHERE p.serial = COALESCE(e.psxdc_serial, e.serial))")) { queueLookup(e.id); queued++; }
+    }
+    store.setting('barcodes_v1', 'done');
+    console.log(`[vault] barcodes: ${n} added from kept pages, ${queued} editions queued for a lookup`);
+  }
   // the SBI set for LibCrypt discs, once
   setTimeout(() => {
     if (!sbi.info().files) jobs.enqueue('sbi-fetch', 'Download the SBI set from redump.org', {});

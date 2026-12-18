@@ -336,3 +336,35 @@ test('app keys: the Mac and phone apps only get what they need', async () => {
   const ov = await api('GET', '/api/console/overview');
   assert.ok(!ov.body.keys.some((k) => k.kind !== 'console'));
 });
+
+test('barcodes: several per edition, taught by the phone, never stolen from another edition', async () => {
+  const anon = as('');
+  const start = await anon('POST', '/api/pair/start', { name: 'Pixel', kind: 'phone' });
+  await api('POST', '/api/console/pair', { code: start.body.code });
+  const phone = as((await anon('GET', `/api/pair/${start.body.id}?secret=${start.body.secret}`)).body.key);
+  const ed = test.editionId;
+  let r = await phone('POST', '/api/phone/barcode', { editionId: ed, barcode: '7 11719 82672 3' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.barcodes, ['711719826723']);
+  // a second country's barcode on the same edition
+  r = await phone('POST', '/api/phone/barcode', { editionId: ed, barcode: '0711719826730' });
+  assert.equal(r.body.barcodes.length, 2);
+  const col = await phone('GET', '/api/collection');
+  assert.ok(col.body.editions.find((e) => e.id === ed).barcodes.includes('711719826723'));
+  // the same code (UPC vs EAN, leading zero) can't go on another edition
+  const other = await api('POST', `/api/games`, { title: 'Barcode Other Game' });
+  const otherEd = (await api('GET', `/api/games/${other.body.id}`)).body.editions[0].id;
+  r = await phone('POST', '/api/phone/barcode', { editionId: otherEd, barcode: '0711719826723' });
+  assert.equal(r.status, 409);
+  assert.equal((await phone('POST', '/api/phone/barcode', { editionId: otherEd, barcode: '12' })).status, 400);
+  // by hand in the vault: replace the list
+  r = await api('PUT', `/api/editions/${ed}/barcodes`, { barcodes: ['5017783123456', 'nonsense'] });
+  assert.deepEqual(r.body.barcodes, ['5017783123456']);
+  const g = await api('GET', `/api/games/${test.gameId || other.body.id}`);
+  assert.equal(g.status, 200);
+  // the library search finds a game by any of its barcodes
+  const found = await api('GET', '/api/games?q=5017783123456');
+  assert.ok(found.body.length >= 1);
+  // phones can't edit the list wholesale
+  assert.equal((await phone('PUT', `/api/editions/${ed}/barcodes`, { barcodes: [] })).status, 403);
+});

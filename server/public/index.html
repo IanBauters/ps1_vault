@@ -291,6 +291,11 @@ a.btn { text-decoration: none; }
 .seg button.on { background: var(--card); box-shadow: var(--shadow); font-weight: 600; }
 .set p { margin: 0 0 12px; color: var(--muted); max-width: 62ch; }
 
+/* barcodes under an edition */
+.codes { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; font-size: 13px; color: var(--muted); }
+.codes > svg { width: 16px; height: 16px; flex: none; }
+.codes > span { flex: 1; }
+
 /* Overview: things that need you */
 .need { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 10px 6px; border-radius: 10px; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
 .need + .need { border-top: 1px solid var(--line); border-radius: 0; }
@@ -520,6 +525,7 @@ const P = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.5"/>',
   chev: '<path d="m9 6 6 6-6 6"/>',
+  scan: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 8v8M11 8v8M14 8v8M16.5 8v8"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
   pad: '<path d="M7 7h10a5 5 0 0 1 4.9 6l-.8 3.6a2.6 2.6 0 0 1-4.5 1.2L14.4 15H9.6l-2.2 2.8a2.6 2.6 0 0 1-4.5-1.2L2.1 13A5 5 0 0 1 7 7z"/><path d="M7 10v3M5.5 11.5h3"/><circle cx="16" cy="10.6" r=".7"/><circle cx="17.8" cy="12.6" r=".7"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
@@ -1127,6 +1133,7 @@ function editionCard(e, g) {
       </span>
     </div>
     ${e.notes ? `<p class="notes">${esc(e.notes)}</p>` : ''}
+    <p class="codes">${ic('scan')}<span>${(e.barcodes || []).length ? e.barcodes.map(b => `<span class="mono">${esc(b)}</span>`).join(' · ') : '<span class="hint">No barcode yet: the phone app can’t recognise this case</span>'}</span><button class="link" data-act="edit-barcodes" data-id="${e.id}">${(e.barcodes || []).length ? 'Edit' : 'Add'}</button></p>
     ${e.discs.length ? `<div class="files">
         ${dlRow('bincue', 'disc', 'Disc', `BIN/CUE${e.discs.some(d => d.sbi) ? ' + SBI' : ''} · for burning · ${fmtSize(e.discs.reduce((n, d) => n + d.size, 0))}`, true)}
         ${dlRow('pbp', 'handheld', 'PSP', `EBOOT.PBP${e.discs.length > 1 ? ' · all discs in one' : ''}`, e.downloads.pbpReady)}
@@ -1571,6 +1578,13 @@ document.addEventListener('click', async (e) => {
       case 'bios-upload': $('#biosIn').click(); break;
       case 'del-bios': confirmBox(`Delete ${el.dataset.name}?`, 'Consoles keep their copy until they next start.', 'Delete', async () => { await api('DELETE', 'api/console/bios/' + encodeURIComponent(el.dataset.name)); render(); }); break;
       case 'ctab': go('console', { id: el.dataset.tab }); break;
+      case 'edit-barcodes': {
+        const ed = S.game.editions.find(x => x.id === id);
+        modal({ title: 'Barcodes', lead: 'One per line. PAL cases often have a different barcode per country: add every one you own, so the phone app recognises them all.', submit: 'Save',
+          fields: [{ name: 'codes', label: 'Barcodes', type: 'textarea', full: true }], values: { codes: (ed?.barcodes || []).join('\n') },
+          onSubmit: async (v) => { await api('PUT', `api/editions/${id}/barcodes`, { barcodes: String(v.codes || '').split(/[\s,;]+/).filter(Boolean) }); closeModal(); render(); } });
+        break;
+      }
       case 'stab': go('settings', { id: el.dataset.tab }); break;
       case 'add-console': addConsoleModal(); break;
       case 'edit-console': case 'edit-app': consoleKeyModal(id); break;

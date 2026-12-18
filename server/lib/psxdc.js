@@ -275,7 +275,8 @@ async function lookupEdition(editionId, ctx = { progress() {} }, { force = false
   if (!ed.serial) eset.serial = serial;
   if (!ed.region && data.region) eset.region = data.region;
   if (!ed.languages && data.languages.length) eset.languages = data.languages.join(', ');
-  if (!ed.barcode && data.barcodes.length === 1) eset.barcode = data.barcodes[0];
+  // every barcode the page lists: PAL cases differ per country
+  if (data.barcodes.length) require('./barcodes').add(editionId, data.barcodes, 'psxdc');
   const ekeys = Object.keys(eset);
   if (ekeys.length) store.run(`UPDATE editions SET ${ekeys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...ekeys.map((k) => eset[k]), editionId);
   store.run('UPDATE editions SET psxdc_serial = ? WHERE id = ?', serial, editionId);

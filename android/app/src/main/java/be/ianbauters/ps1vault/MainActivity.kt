@@ -141,6 +141,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** "I have this": the vault learns the barcode, and the case is recognised from now on. */
+    fun teachBarcode(e: Edition, code: String, done: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                api.addBarcode(e.id, code)
+                // straight away on the phone too, also before the next update
+                collection.value = collection.value.copy(editions = collection.value.editions.map { if (it.id == e.id) it.copy(barcodes = (it.barcodes + code).distinct()) else it })
+                message.value = "Remembered: this case is ${e.title} from now on"
+                done()
+                refresh()
+            } catch (x: VaultError) { message.value = if (x.status == 0) "Teaching a barcode needs the vault: try again at home" else x.message }
+        }
+    }
+
     /** The heart on a wanted edition in the library: off the list. */
     fun unwant(e: Edition) {
         viewModelScope.launch {

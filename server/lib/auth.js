@@ -97,6 +97,7 @@ const ROUTES = {
     ['GET', /^\/api\/collection$/],
     ['GET', /^\/api\/phone\/search$/],
     ['POST', /^\/api\/phone\/wanted$/],
+    ['POST', /^\/api\/phone\/barcode$/],
     ['DELETE', /^\/api\/phone\/wanted\/\d+$/],
     SCANS,
   ],

@@ -40,6 +40,7 @@ data class Edition(
     val discs: Int = 0,
     val verified: Boolean = false,
     val cover: String? = null,
+    val barcodes: List<String> = emptyList(),
 )
 
 @Serializable
@@ -134,6 +135,9 @@ class Api(private val prefs: Prefs) {
 
     suspend fun unwant(editionId: Int) { call("DELETE", "/api/phone/wanted/$editionId") }
 
+    /** "I have this": teaches the vault this case's barcode. */
+    suspend fun addBarcode(editionId: Int, code: String) { call("POST", "/api/phone/barcode", "{\"editionId\":$editionId,\"barcode\":${quote(code)}}") }
+
     private fun quote(s: String) = json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(s))
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content ?: throw VaultError("Unexpected answer from the vault")
 }
@@ -158,6 +162,9 @@ data class Game(val id: Int, val title: String, val franchise: String, val editi
 fun group(c: Collection): List<Game> = c.editions.groupBy { it.game_id }.map { (id, eds) ->
     Game(id, eds.first().title, eds.first().franchise ?: "Disney", eds)
 }.sortedBy { it.title.lowercase().removePrefix("disney's ").removePrefix("disney ") }
+
+/** Does this edition carry this barcode (its main one or any other country's)? */
+fun Edition.hasBarcode(code: String) = sameBarcode(barcode, code) || barcodes.any { sameBarcode(it, code) }
 
 /** A case's barcode, compared without spaces or a leading zero (EAN-13 vs UPC-A). */
 fun sameBarcode(a: String?, b: String?): Boolean {

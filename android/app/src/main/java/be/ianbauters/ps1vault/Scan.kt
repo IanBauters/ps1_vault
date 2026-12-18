@@ -50,7 +50,8 @@ fun ScanScreen(vm: AppVM, onOpen: (Game) -> Unit, onSearch: () -> Unit) {
     val col by vm.collection.collectAsStateWithLifecycle()
     var code by remember { mutableStateOf<String?>(null) }
     val games = remember(col) { group(col) }
-    val match = remember(code, games) { code?.let { c -> games.firstOrNull { g -> g.editions.any { sameBarcode(it.barcode, c) } } } }
+    val match = remember(code, games) { code?.let { c -> games.firstOrNull { g -> g.editions.any { it.hasBarcode(c) } } } }
+    var teaching by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(18.dp))
@@ -93,16 +94,80 @@ fun ScanScreen(vm: AppVM, onOpen: (Game) -> Unit, onSearch: () -> Unit) {
                 )
                 else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(w.banner).padding(18.dp)) {
                     Text("Not in your vault", style = MaterialTheme.typography.headlineSmall, color = w.bannerInk)
-                    Text("Barcode $c. If it's one you want, find it by title and tap the heart.", style = MaterialTheme.typography.bodySmall, color = w.bannerInk.copy(alpha = .8f))
+                    Text("Barcode $c. Own it? Tap I have this and pick it, and the vault remembers this case. Want it? Search for it and tap the heart.", style = MaterialTheme.typography.bodySmall, color = w.bannerInk.copy(alpha = .8f))
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill("Search by title", on = true, onClick = onSearch)
+                        Pill("I have this", on = true) { teaching = true }
+                        Pill("Search", on = false, onClick = onSearch)
                         Pill("Scan another", on = false) { code = null }
                     }
                 }
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+    val c = code
+    if (teaching && c != null) TeachSheet(vm, games, c, onClose = { teaching = false })
+}
+
+/** Pick which of your games (and which edition) this case is. */
+@Composable
+private fun TeachSheet(vm: AppVM, games: List<Game>, code: String, onClose: () -> Unit) {
+    val w = LocalWarm.current
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    var q by remember { mutableStateOf("") }
+    var pick by remember { mutableStateOf<Game?>(null) }
+    val list = remember(q, games) {
+        games.filter { q.isBlank() || it.title.contains(q, true) || it.editions.any { e -> e.serial?.contains(q, true) == true } }
+            .sortedByDescending { it.owned }
+    }
+    androidx.compose.material3.Surface(color = w.bg, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (pick == null) "Which game is it?" else "Which edition?", style = MaterialTheme.typography.headlineSmall, color = w.ink, modifier = Modifier.weight(1f))
+                androidx.compose.material3.IconButton(onClick = { if (pick != null) pick = null else onClose() }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Close", tint = w.ink)
+                }
+            }
+            Text("Barcode $code", style = MaterialTheme.typography.bodySmall, color = w.sub)
+            Spacer(Modifier.height(12.dp))
+            val g = pick
+            if (g == null) {
+                SearchField(q, { q = it }, "Search your collection")
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
+                    items(list.size) { i ->
+                        val game = list[i]
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable {
+                                val eds = game.editions
+                                if (eds.size == 1) vm.teachBarcode(eds[0], code, onClose) else pick = game
+                            }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Cover(vm, game.cover, game.title, Modifier.size(56.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Kicker(game)
+                                Text(game.title, style = MaterialTheme.typography.titleMedium, color = w.ink)
+                            }
+                        }
+                    }
+                }
+            } else {
+                g.editions.forEach { e ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(w.card).clickable { vm.teachBarcode(e, code, onClose) }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(listOfNotNull(e.region, e.label).joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = w.ink)
+                            Text(listOfNotNull(e.serial, if (e.owned) null else "wanted").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = w.sub)
+                        }
+                        if (e.barcodes.isNotEmpty()) Text("${e.barcodes.size} barcode${if (e.barcodes.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = w.sub)
+                    }
+                }
+            }
+        }
     }
 }
 
