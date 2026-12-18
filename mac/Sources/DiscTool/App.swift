@@ -261,7 +261,7 @@ struct VaultSheet: View {
                 HStack { Button("Unlink") { m.unlinkVault() }; Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
             } else if let code = m.pairCode {
                 Text("In the vault, open Settings → Apps → Add app, and type:").foregroundStyle(.secondary)
-                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(String(code.prefix(3)) + " " + String(code.suffix(3))).font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .center).textSelection(.enabled)
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for the vault… the code changes every 10 minutes.").font(.callout).foregroundStyle(.secondary) }
                 HStack { Spacer(); Button("Cancel") { m.cancelPairing() } }
