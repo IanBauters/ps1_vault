@@ -73,6 +73,21 @@ async function redumpBarcodes(editionId, force = false) {
   if (codes.length) barcodes.addFromRedump(editionId, codes);
   return codes;
 }
+const align = require('./lib/align');
+jobs.register('align', ({ dumpId }, ctx) => align.alignDump(dumpId, ctx));
+jobs.register('align-all', async (_, ctx) => {
+  const ds = store.all('SELECT id FROM dumps WHERE verified = 0');
+  const out = [];
+  for (const [i, d] of ds.entries()) {
+    ctx.progress(i / ds.length, `Lining up disc ${i + 1} of ${ds.length} with Redump`);
+    try { out.push({ dumpId: d.id, ...(await align.alignDump(d.id)) }); } catch (e) { out.push({ dumpId: d.id, error: e.message }); }
+  }
+  return { discs: ds.length, improved: out.filter((r) => r.changed).length, verified: out.filter((r) => r.verified).length };
+});
+app.post('/api/dumps/:id/align', (req, res) => {
+  if (!store.get('SELECT 1 x FROM dumps WHERE id = ?', id(req))) return res.status(404).json({ error: 'No such disc' });
+  res.json({ job: jobs.enqueue('align', `Line up disc ${id(req)} with Redump`, { dumpId: id(req) }) });
+});
 jobs.register('redump-barcodes', async (_, ctx) => {
   const eds = store.all("SELECT id, serial FROM editions WHERE serial IS NOT NULL AND serial != ''").filter((e) => !redumpDisc.lookedUp(e.serial));
   let added = 0;
@@ -425,7 +440,7 @@ app.get('/download/edition/:id/bincue', (req, res) => {
   for (const d of list) {
     const { folder } = discs.dumpPaths(d.id);
     const sub = list.length > 1 ? `Disc ${d.disc_no}/` : '';
-    for (const f of fs.readdirSync(folder)) z.file(path.join(folder, f), { name: sub + f });
+    for (const f of fs.readdirSync(folder)) if (fs.statSync(path.join(folder, f)).isFile()) z.file(path.join(folder, f), { name: sub + f });
   }
   z.finalize();
 });
@@ -899,6 +914,11 @@ app.listen(config.port, () => {
     jobs.enqueue('scan-barcodes', 'Read barcodes on your case scans', {});
     if (psxdc.info().auto) jobs.enqueue('redump-barcodes', 'Barcodes from redump.org', {});
     store.setting('barcodes_v2', 'done');
+  }
+  // once: line up the music of rips that are in Redump but not bit-perfect
+  if (store.setting('align_v1') !== 'done') {
+    jobs.enqueue('align-all', 'Line up music with Redump', {});
+    store.setting('align_v1', 'done');
   }
   // once: per-track Redump matches, counted against the disc's own Redump entry only
   if (store.setting('track_match_v2') !== 'done') {

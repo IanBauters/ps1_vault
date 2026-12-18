@@ -42,8 +42,8 @@ struct ContentView: View {
                 if mode == .rip { RipPanel() } else { BurnPanel() }
             }
 
-            if m.running != nil || m.outcome != nil || m.unfinished != nil { StatusPanel() }
-            LogPanel()
+            if m.running != nil || m.outcome != nil || m.unfinished != nil { StatusPanel().fixedSize(horizontal: false, vertical: true) }
+            LogPanel().frame(minHeight: 90)
         }
         .padding(20)
     }
@@ -171,10 +171,28 @@ struct StatusPanel: View {
                 Label(o, systemImage: m.outcomeGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(m.outcomeGood ? .green : .orange).font(.headline)
             }
+            if m.running == nil {
+                HStack {
+                    if let u = m.openInVault { Button("Open in the vault") { NSWorkspace.shared.open(u) } }
+                    if !m.outcomeGood, m.vaultLinked, m.lastRipFolder != nil, m.openInVault == nil, m.unfinished == nil {
+                        Button("Send to the vault again") { m.resend() }
+                    }
+                    if let f = m.lastRipFolder { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
+                    Spacer()
+                    Button("Copy report") { m.copyReport() }
+                    Button("Save report to Desktop") { m.saveReport() }
+                }
+            }
             if !m.tracks.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                let list = VStack(alignment: .leading, spacing: 2) {
                     ForEach(m.tracks) { t in
                         Text("\(t.name)   \(t.sha1)").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if m.tracks.count <= 3 { list }
+                else {
+                    DisclosureGroup("\(m.tracks.count) tracks") {
+                        ScrollView { list }.frame(maxHeight: 140)
                     }
                 }
             }
@@ -203,19 +221,6 @@ struct StatusPanel: View {
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("The sectors that couldn't be read are left empty. The game may still play, or it may freeze where they're needed. The vault will show this copy as not verified.")
-                }
-            }
-            if m.running == nil {
-                HStack {
-                    if let u = m.openInVault { Button("Open in the vault") { NSWorkspace.shared.open(u) } }
-                    if !m.outcomeGood, m.vaultLinked, m.lastRipFolder != nil, m.openInVault == nil, m.unfinished == nil {
-                        Button("Send to the vault again") { m.resend() }
-                    }
-                    if let f = m.lastRipFolder { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
-                }
-                HStack {
-                    Button("Save report to Desktop") { m.saveReport() }
-                    Button("Copy report") { m.copyReport() }
                 }
             }
         }

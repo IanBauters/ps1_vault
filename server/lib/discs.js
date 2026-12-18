@@ -85,6 +85,13 @@ async function importCue(cuePath, ctx = { progress() {} }, { sbi } = {}) {
   for (const r of trackRows) {
     store.run('INSERT INTO tracks(dump_id, number, type, file, size, crc32, md5, sha1, matched) VALUES(?,?,?,?,?,?,?,?,?)', dumpId, r.number, r.type, path.basename(r.file.path), r.size, r.crc32, r.md5, r.sha1, r.matched);
   }
+  // in Redump but not bit-perfect: often only the music sits a few samples off; line it up
+  if (!hit?.verified) {
+    try {
+      const a = await require('./align').alignDump(dumpId, { progress: (p, m) => ctx.progress(0.95, m) });
+      if (a.changed) console.log(`[align] disc ${dumpId}: ${a.after}/${a.total} tracks match Redump${a.verified ? ' (bit-perfect)' : ''}`);
+    } catch (e) { console.log(`[align] disc ${dumpId}: ${e.message}`); }
+  }
   return { dumpId, duplicate: false, ...describeDump(dumpId) };
 }
 

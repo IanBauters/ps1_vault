@@ -1187,6 +1187,7 @@ function sidePanels(g) {
         <details class="khist"><summary>${d.tracks.length} track${d.tracks.length === 1 ? '' : 's'}${d.sbi ? ' · SBI included' : ''}</summary>
           ${d.libcrypt || d.sbi ? '' : `<button class="link" style="margin:0 0 8px" data-act="add-sbi" data-id="${d.dumpId}">Add an SBI file</button>`}
           <table class="trk">${d.tracks.map(t => `<tr><td>${t.number}</td><td><b style="font-weight:500">${esc(t.type === 'AUDIO' ? 'Audio' : 'Data')}</b> · ${fmtSize(t.size)} · CRC ${esc(t.crc32)} ${t.matched ? '<span class="pill good" style="padding:1px 7px">Match</span>' : d.redumpName ? '<span class="pill warn" style="padding:1px 7px">Differs</span>' : ''}<br><button class="hash" data-act="copy" data-text="${t.sha1}">sha1 ${t.sha1}</button></td></tr>`).join('')}</table>
+          ${!d.verified ? `<button class="link" style="margin:8px 14px 0 0" data-act="align" data-id="${d.dumpId}">Line up with Redump</button>` : ''}
           <button class="link" style="margin-top:8px;color:var(--bad)" data-act="unlink" data-id="${e.id}" data-no="${d.no}">Unlink from this edition</button></details>`).join('')
         : '<p class="hint" style="margin:0">No disc ripped for this edition yet.</p>'}
       ${e.discs.length && !e.downloads.loader ? `<div class="tip">${ic('info')}<span>The PSP file needs your loader files. <button class="link" style="font-size:inherit" data-act="go" data-v="settings">Add them in Settings</button>.</span></div>` : ''}
@@ -1611,6 +1612,18 @@ document.addEventListener('click', async (e) => {
       case 'del-device': await api('DELETE', 'api/console/devices/' + encodeURIComponent(el.dataset.name)); render(); break;
       case 'get': await getDownload(el.dataset.kind, id); break;
       case 'share': await api('POST', `api/editions/${id}/share-discs`, { from: Number(el.dataset.from) }); toast('Linked to the same disc'); render(); break;
+      case 'align': {
+        el.disabled = true; el.textContent = 'Lining up…';
+        const r = await api('POST', `api/dumps/${id}/align`);
+        watchJob(r.job, (j) => {
+          if (j.status === 'failed') { toast(j.message || 'Could not line it up'); render(); }
+          if (j.status !== 'done') return;
+          const x = j.result || {};
+          toast(x.changed ? (x.verified ? 'Lined up: every track now matches Redump, bit-perfect' : `Lined up: ${x.after} of ${x.total} tracks now match Redump`) : (x.reason || 'Nothing to line up'));
+          render();
+        });
+        break;
+      }
       case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;
       case 'side-ed': S.edition[S.game.id] = id; $('aside').innerHTML = sidePanels(S.game); break;
       case 'view-scan': { const ed = S.game.editions.find(x => x.id === Number(el.dataset.ed)); const list = coverScans(ed); viewer(list, list.findIndex(s => s.id === id), { single: true, edit: true }); break; }
