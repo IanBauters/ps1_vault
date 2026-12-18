@@ -212,7 +212,7 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Shows a code to type in the vault (Settings → Apps → Add app) and waits for it.
+    /// Shows a code to type in the vault (Play → Devices → Add device) and waits for it.
     func startPairing() {
         pairing?.cancel()
         pairMessage = nil

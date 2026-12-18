@@ -33,7 +33,7 @@ const TEMPLATE = `# PS1 Vault console settings.
 vault_url=
 
 # Console key: leave empty. The TV then shows a code: type it in the vault under
-# Console, Add console. (Or make a key in the vault and paste it here; it is removed
+# Play → Devices, Add device. (Or make a key in the vault and paste it here; it is removed
 # from this file once the console has it.)
 vault_key=
 

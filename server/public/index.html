@@ -282,10 +282,25 @@ a.btn { text-decoration: none; }
 
 /* settings */
 .set { display: grid; gap: 20px; max-width: 760px; }
+/* Settings: short tabs, panels side by side where there's room */
+.set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 20px; align-items: start; max-width: 1240px; }
+.set-grid p { margin: 0 0 12px; color: var(--muted); max-width: 62ch; }
+.set-grid .panel + .panel { margin-top: 0; }
 .seg { display: inline-flex; background: var(--tile); border-radius: 10px; padding: 3px; }
 .seg button { border: 0; background: none; padding: 7px 16px; border-radius: 8px; font-size: 13.5px; }
 .seg button.on { background: var(--card); box-shadow: var(--shadow); font-weight: 600; }
 .set p { margin: 0 0 12px; color: var(--muted); max-width: 62ch; }
+
+/* Overview: things that need you */
+.need { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 10px 6px; border-radius: 10px; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.need + .need { border-top: 1px solid var(--line); border-radius: 0; }
+.need:hover { background: var(--tile); }
+.need > svg:first-child { width: 18px; height: 18px; color: var(--warn, #b45309); flex: none; }
+.need span { flex: 1; font-size: 14px; }
+.need > svg:last-child { width: 16px; height: 16px; color: var(--muted); }
+
+/* a small divider between filter chips */
+.tsep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; align-self: center; }
 
 /* empty state */
 .empty { text-align: center; padding: 50px 20px; border-radius: var(--r-lg); background: var(--tile); }
@@ -503,6 +518,8 @@ const P = {
   saber: '<path d="M4 20 15 9M15 9l5-5M7 15l2 2"/><path d="m3.5 18.5 2 2"/>',
   heart: '<path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 5.5 5.5 5.5 0 0 1 21.5 12C19 16.5 12 21 12 21z"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.5"/>',
+  chev: '<path d="m9 6 6 6-6 6"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
   pad: '<path d="M7 7h10a5 5 0 0 1 4.9 6l-.8 3.6a2.6 2.6 0 0 1-4.5 1.2L14.4 15H9.6l-2.2 2.8a2.6 2.6 0 0 1-4.5-1.2L2.1 13A5 5 0 0 1 7 7z"/><path d="M7 10v3M5.5 11.5h3"/><circle cx="16" cy="10.6" r=".7"/><circle cx="17.8" cy="12.6" r=".7"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
@@ -603,8 +620,8 @@ const S = { uploads: [], uploadSeq: 0, route: { v: 'overview' }, filter: { franc
 const NAV = [
   { v: 'overview', label: 'Overview', icon: 'grid' },
   { v: 'library', label: 'Library', icon: 'library' },
-  { v: 'import', label: 'Import', icon: 'inbox' },
-  { v: 'console', label: 'Console', icon: 'pad' },
+  { v: 'import', label: 'Add games', icon: 'inbox' },
+  { v: 'console', label: 'Play', icon: 'pad' },
   { v: 'settings', label: 'Settings', icon: 'gear' },
 ];
 
@@ -719,8 +736,28 @@ function verifyBox(s) {
 const Views = {
   async overview() {
     setTitle('Overview');
-    const [games, s] = await Promise.all([api('GET', 'api/games'), api('GET', 'api/stats')]);
+    const [games, s, cons] = await Promise.all([api('GET', 'api/games'), api('GET', 'api/stats'), api('GET', 'api/console/overview').catch(() => null)]);
     S.stats = s;
+    // what needs you: one line each, straight to the place where you fix it
+    const needs = [];
+    const unverified = games.filter(g => g.owned && g.discs && !g.verified).length;
+    const unripped = games.filter(g => g.owned && !g.discs).length;
+    const failed = S.jobs.filter(j => j.status === 'failed').length;
+    if (s.last_verify?.bad?.length) needs.push(['alert', `${s.last_verify.bad.length} disc${s.last_verify.bad.length === 1 ? '' : 's'} failed the integrity check`, 'go', 'settings', 'safety']);
+    if (failed) needs.push(['alert', `${failed} import${failed === 1 ? '' : 's'} or job${failed === 1 ? '' : 's'} failed`, 'go', 'import', '']);
+    if (unverified) needs.push(['check', `${unverified} game${unverified === 1 ? '' : 's'} with a rip that isn’t Redump verified`, 'state', 'unverified', '']);
+    if (unripped) needs.push(['disc', `${unripped} game${unripped === 1 ? '' : 's'} you own still to rip`, 'state', 'unripped', '']);
+    if (cons) {
+      const newTags = cons.tags.unknown.length;
+      const power = cons.devices.filter(d => d.online && (['low', 'dipped', 'hot'].includes(d.status?.health?.power) || d.status?.health?.previous_end === 'sudden')).length;
+      const offline = cons.devices.filter(d => !d.online).length;
+      if (newTags) needs.push(['tag', `${newTags} new disc tag${newTags === 1 ? '' : 's'} to link`, 'go', 'console', 'discs']);
+      if (power) needs.push(['alert', `${power} console${power === 1 ? ' has' : 's have'} power trouble`, 'go', 'console', 'devices']);
+      if (offline) needs.push(['pad', `${offline} console${offline === 1 ? ' is' : 's are'} offline`, 'go', 'console', 'devices']);
+    }
+    const needsPanel = `<div class="panel"><div class="panel-h"><h3>Needs you</h3></div>${needs.length
+      ? needs.map(([icon, text, act, a, b]) => `<button class="need" data-act="${act === 'state' ? 'state' : 'go'}" ${act === 'state' ? `data-s="${a}"` : `data-v="${a}" data-id="${b}"`}>${ic(icon)}<span>${esc(text)}</span>${ic('chev')}</button>`).join('')
+      : `<p class="hint" style="margin:0;display:flex;gap:8px;align-items:center">${ic('check')} All good: nothing waiting for you.</p>`}</div>`;
     if (!games.length) return `<div class="empty"><span class="logo">${ic('disc')}</span><h3>Your vault is empty</h3><p>Import your rips and scans, or add the games you own and still have to rip. Every disc stays burnable, playable on the PSP and in DuckStation for as long as your NAS runs.</p><button class="btn" data-act="go" data-v="import">${ic('inbox')} Import rips and scans</button></div>`;
     const counts = Object.fromEntries((s.franchises || []).map(c => [c.franchise, c.n]));
     const recent = games.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 16);
@@ -738,6 +775,7 @@ const Views = {
         </section>
       </div>
       <aside class="ov-rail">
+        ${needsPanel}
         <div class="panel upd-panel avail" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
         ${active.length ? `<div class="panel upd-panel avail"><div class="panel-h"><h3>Working on</h3></div><div id="jobsBox">${jobsHTML(active)}</div></div>` : ''}
         <div class="panel">
@@ -759,16 +797,20 @@ const Views = {
   },
 
   async library() {
-    setTitle(S.filter.wanted ? 'Wanted' : S.filter.franchise || 'Library');
+    setTitle(S.filter.wanted ? 'Wanted' : S.filter.state === 'unverified' ? 'Not verified' : S.filter.state === 'unripped' ? 'Not ripped' : S.filter.franchise || 'Library');
     const p = new URLSearchParams();
     if (S.search) p.set('q', S.search);
     if (S.filter.franchise) p.set('franchise', S.filter.franchise);
     if (S.filter.region) p.set('region', S.filter.region);
     if (S.filter.wanted) p.set('wanted', '1');
+    if (S.filter.state) p.set('state', S.filter.state);
     const games = await api('GET', 'api/games?' + p);
     return `<div class="toolbar">
-        <button class="chip ${!S.filter.franchise && !S.filter.wanted ? 'on' : ''}" data-act="fr" data-c="">All</button>
+        <button class="chip ${!S.filter.franchise && !S.filter.wanted && !S.filter.state ? 'on' : ''}" data-act="fr" data-c="">All</button>
         ${FRANCHISES.map(c => `<button class="chip ${S.filter.franchise === c.id ? 'on' : ''}" data-act="fr" data-c="${c.id}">${c.id}</button>`).join('')}
+        <span class="tsep" aria-hidden="true"></span>
+        <button class="chip ${S.filter.state === 'unverified' ? 'on' : ''}" data-act="state" data-s="unverified">Not verified</button>
+        <button class="chip ${S.filter.state === 'unripped' ? 'on' : ''}" data-act="state" data-s="unripped">Not ripped</button>
         <button class="chip ${S.filter.wanted ? 'on' : ''}" data-act="wanted">Wanted</button>
         <select class="sel" id="regionFilter" aria-label="Region"><option value="">All regions</option>${REGIONS.map(x => `<option ${S.filter.region === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
       </div>
@@ -808,7 +850,7 @@ const Views = {
   },
 
   async import() {
-    setTitle('Import');
+    setTitle('Add games');
     const inbox = await api('GET', 'api/inbox');
     return `<div class="dgrid" style="margin-top:0">
       <section>
@@ -844,9 +886,14 @@ const Views = {
   }); },
 
   async console() {
-    setTitle('Console');
-    const o = await api('GET', 'api/console/overview');
+    setTitle('Play');
+    const [o, allKeys] = await Promise.all([api('GET', 'api/console/overview'), api('GET', 'api/console/keys').catch(() => [])]);
     S.console = o;
+    S.appKeys = allKeys.filter(k => k.kind !== 'console');
+    const appRow = (k) => `<div class="dev"><div class="art">${ic(k.kind === 'phone' ? 'phone' : 'laptop')}</div>
+        <div class="tx"><b>${esc(k.name)}</b><span>${k.kind === 'phone' ? 'Phone app' : 'Mac app'} · ${k.last_used ? 'last used ' + ago(k.last_used.replace(' ', 'T') + 'Z') : 'not used yet'}</span></div>
+        <button class="ibtn" data-act="edit-app" data-id="${k.id}" title="Name, key and removal" aria-label="Manage ${esc(k.name)}">${ic('edit')}</button></div>`;
+
     const mins = (sec) => sec == null ? '' : sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.round(sec % 3600 / 60)} min` : `${Math.round(sec / 60)} min`;
     const who = (p) => `<span class="pav" style="background:${esc(p?.colour || '#94a3b8')}">${esc(initials(p?.name || '?'))}</span>`;
     const pById = Object.fromEntries(o.players.map(p => [p.id, p]));
@@ -914,12 +961,14 @@ const Views = {
     const saves = Object.values(savesByKey).slice(0, 30).map(sv => `<div class="drow"><div class="tx"><b>${esc(sv.title)}</b><span>${esc(sv.player)} · ${sv.kinds.map(k => k.kind === 'card' ? 'memory card' : 'where you stopped').join(' + ')} · ${ago(sv.updated_at.replace(' ', 'T') + 'Z')}</span></div>
       ${sv.kinds.some(k => k.kind === 'card') ? `<a class="ibtn" href="api/console/saves/${sv.player_id}/${sv.edition_id}/card" download="${esc(discsSafe(sv.title))}.mcd" title="Download the memory card for DuckStation" aria-label="Download memory card">${ic('download')}</a>` : ''}
       <button class="ibtn" data-act="del-save" data-p="${sv.player_id}" data-e="${sv.edition_id}" data-title="${esc(sv.title)}" data-player="${esc(sv.player)}" aria-label="Delete save" title="Delete">${ic('trash')}</button></div>`).join('');
-    const tab = ['overview', 'discs', 'saves'].includes(S.route.id) ? S.route.id : 'overview';
+    const tab = ['players', 'discs', 'saves', 'devices'].includes(S.route.id) ? S.route.id : 'players';
     const nSaves = Object.keys(savesByKey).length;
-    const tabs = `<div class="seg" role="tablist" style="margin-bottom:20px">${[['overview', 'Overview'], ['discs', `Discs${o.tags.unknown.length ? ` · ${o.tags.unknown.length} new` : ''}`], ['saves', `Saves${nSaves ? ` · ${nSaves}` : ''}`]].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="ctab" data-tab="${k}">${l}</button>`).join('')}</div>`;
+    const problems = o.devices.filter(d => d.online && (['low', 'dipped', 'hot'].includes(d.status?.health?.power) || d.status?.health?.previous_end === 'sudden')).length;
+    const tabs = `<div class="seg" role="tablist" style="margin-bottom:20px">${[['players', 'Players'], ['discs', `Discs${o.tags.unknown.length ? ` · ${o.tags.unknown.length} new` : ''}`], ['saves', `Saves${nSaves ? ` · ${nSaves}` : ''}`], ['devices', `Devices${problems ? ' · ⚠' : ''}`]].map(([id, l]) => `<button role="tab" class="${tab === id ? 'on' : ''}" aria-selected="${tab === id}" data-act="ctab" data-tab="${id}">${l}</button>`).join('')}</div>`;
+    // a short status line per console, for keeping an eye on things while the kids play
+    const consoleStatus = o.devices.length ? o.devices.map(d => `<div class="drow"><div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span></div>${d.online ? '<span class="pill good">Online</span>' : '<span class="pill grey">Offline</span>'}</div>`).join('') : '<p class="hint" style="margin:0">No console yet: add one under <b>Devices</b>.</p>';
     let body = '';
-    if (tab === 'overview') body = `<div class="cgrid"><div>
-      <div class="panel"><div class="panel-h"><h3>Consoles</h3><button class="btn soft sm" data-act="add-console">${ic('plus')} Add console</button></div>${devices}</div>
+    if (tab === 'players') body = `<div class="cgrid"><div>
       <div class="panel"><div class="panel-h"><h3>Players</h3><button class="btn sm" data-act="new-player">${ic('plus')} Add player</button></div>
         ${o.players.length ? o.players.map(playerRow).join('') : '<p class="hint" style="margin:0">Add everyone who plays. Each player gets their own saves, and a daily time limit if you want one.</p>'}
         ${o.players.length ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
@@ -927,6 +976,7 @@ const Views = {
           <select id="defPlayer" data-console-set="default_player" style="width:auto">${[['', 'Nobody, tap a token first'], ...o.players.map(p => [p.id, p.name])].map(([v, l]) => `<option value="${v}" ${String(o.settings.default_player ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
           <span class="hint">Back to this after ${o.settings.reset_minutes} min without a disc.</span></div>` : ''}</div>
     </div><div>
+      <div class="panel"><div class="panel-h"><h3>Consoles</h3><button class="link" data-act="ctab" data-tab="devices">Manage</button></div>${consoleStatus}</div>
       ${o.sessions.length ? `<div class="panel"><div class="panel-h"><h3>Recently played</h3></div>${o.sessions.slice(0, 8).map(x => `<div class="drow">${who({ name: x.player, colour: x.colour })}<div class="tx"><b>${esc(x.title || 'A game')}</b><span>${esc(x.player || '')} · ${mins(x.seconds) || 'just started'} · ${ago(x.started_at.replace(' ', 'T') + 'Z')}</span></div>${x.ended_at ? '' : '<span class="pill good">Now</span>'}</div>`).join('')}</div>` : '<div class="panel"><div class="panel-h"><h3>Recently played</h3></div><p class="hint" style="margin:0">Nothing played yet.</p></div>'}
     </div></div>`;
     if (tab === 'discs') body = `<div class="cgrid"><div>
@@ -941,14 +991,20 @@ const Views = {
           <li>Press <b>Link</b> and pick the game, or the player for a player token.</li>
           <li>Tick games and press <b>Print labels</b> for their round disc labels.</li>
         </ol></div>
-      <div class="panel"><div class="panel-h"><h3>A new console</h3></div>
-        <ol class="steps">
-          <li>Write the SD card image and put this address in <span class="mono">ps1console.txt</span>: <span class="mono">${esc(location.origin)}</span></li>
-          <li>Switch it on. The TV shows a six-digit code.</li>
-          <li>Press <b>Add console</b> on the Overview tab and type the code.</li>
-        </ol>
-        <p class="hint" style="margin:0">No TV at hand? <a href="#" data-act="make-console-key" style="color:var(--accent)">Make a key</a> for <span class="mono">ps1console.txt</span> instead.</p>
-        ${o.player.version ? `<p class="hint" style="margin:10px 0 0">Console software ${esc(o.player.version)}${o.player.signed ? ', signed' : ''}. Consoles update themselves from the vault.</p>` : ''}</div>
+    </div></div>`;
+    if (tab === 'devices') body = `<div class="cgrid"><div>
+      <div class="panel"><div class="panel-h"><h3>Consoles</h3></div>${devices}</div>
+      <div class="panel"><div class="panel-h"><h3>Apps</h3></div>
+        ${S.appKeys.length ? S.appKeys.map(appRow).join('') : '<p class="hint" style="margin:0">No Mac or phone added yet.</p>'}</div>
+    </div><div>
+      <div class="panel"><div class="panel-h"><h3>Add a device</h3><button class="btn sm" data-act="add-console">${ic('plus')} Add device</button></div>
+        <p class="hint" style="margin:-6px 0 10px">Consoles, Macs and phones all join the same way: the device shows a six-digit code (a console on its TV, an app on its screen), and you type it here. Each gets its own key, which only does that device's job.</p>
+        <p class="hint" style="margin:0">A console without a TV at hand? <a href="#" data-act="make-console-key" style="color:var(--accent)">Make a key</a> for its <span class="mono">ps1console.txt</span>.</p></div>
+      <div class="panel"><div class="panel-h"><h3>Downloads</h3></div>
+        <div class="drow"><div class="tx"><b>Console SD card image</b><span>For a Raspberry Pi. Put this address in <span class="mono">ps1console.txt</span>: <span class="mono">${esc(location.origin)}</span></span></div><a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz">${ic('download')} Image</a></div>
+        <div class="drow"><div class="tx"><b>PS1 Disc Tool for Mac</b><span>Rip discs exactly, burn backups</span></div><a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/mac/PS1-Disc-Tool.pkg">${ic('download')} Mac</a></div>
+        <div class="drow"><div class="tx"><b>PS1 Vault for Android</b><span>Your collection, barcode scanning, wanted list</span></div><a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/android/PS1-Vault.apk">${ic('download')} Android</a></div>
+        ${o.player.version ? `<p class="hint" style="margin:12px 0 0">Console software ${esc(o.player.version)}${o.player.signed ? ', signed' : ''}. Consoles update themselves from the vault.</p>` : ''}</div>
     </div></div>`;
     if (tab === 'saves') body = `<div class="panel" style="max-width:900px"><div class="panel-h"><h3>Saves</h3></div>
         <p class="hint" style="margin-top:-6px">Memory card saves work in DuckStation too: download one and load it as the game's card.</p>${saves || '<p class="hint" style="margin:0">No saves yet.</p>'}</div>`;
@@ -967,16 +1023,13 @@ const Views = {
 
   async settings() {
     setTitle('Settings');
-    const [s, st, bios, allKeys] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats'), api('GET', 'api/console/bios').catch(() => []), api('GET', 'api/console/keys').catch(() => [])]);
-    S.appKeys = allKeys.filter(k => k.kind !== 'console');
-    const appRow = (k) => `<div class="dev"><div class="art">${ic(k.kind === 'phone' ? 'phone' : 'laptop')}</div>
-        <div class="tx"><b>${esc(k.name)}</b><span>${k.kind === 'phone' ? 'Phone app' : 'Mac app'} · ${k.last_used ? 'last used ' + ago(k.last_used.replace(' ', 'T') + 'Z') : 'not used yet'}</span></div>
-        <button class="ibtn" data-act="edit-app" data-id="${k.id}" title="Name, key and removal" aria-label="Manage ${esc(k.name)}">${ic('edit')}</button></div>`;
+    const [s, st, bios] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats'), api('GET', 'api/console/bios').catch(() => [])]);
     const theme = store.get('theme', 'auto');
     const ld = (n) => s.loader[n].present ? `<span class="pill ${s.loader[n].known ? 'good' : 'warn'}">${s.loader[n].known ? 'Added' : 'Added, not the usual file'}</span>` : '<span class="pill bad">Missing</span>';
-    return `<div class="set">
-      <div class="panel"><div class="panel-h"><h3>Appearance</h3></div>
-        <div class="seg" role="group" aria-label="Theme">${['auto', 'light', 'dark'].map(t => `<button class="${theme === t ? 'on' : ''}" data-act="theme" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+    const tab = ['sources', 'emulation', 'safety', 'general'].includes(S.route.id) ? S.route.id : 'sources';
+    const tabs = `<div class="seg" role="tablist" style="margin-bottom:20px">${[['sources', 'Sources'], ['emulation', 'Emulation files'], ['safety', 'Safety'], ['general', 'General']].map(([id, l]) => `<button role="tab" class="${tab === id ? 'on' : ''}" aria-selected="${tab === id}" data-act="stab" data-tab="${id}">${l}</button>`).join('')}</div>`;
+    const panes = {
+      sources: `
       <div class="panel"><div class="panel-h"><h3>Redump list</h3></div>
         <p>Every rip is compared with the Redump database: a match means the copy is bit-perfect, and gives it its proper name.</p>
         <dl class="kv" style="margin:0 0 14px">${s.redump ? `<dt>List</dt><dd>${esc(s.redump.name)} ${esc(s.redump.version)}</dd><dt>Discs</dt><dd class="num">${Number(s.redump.games).toLocaleString('en-GB')}</dd><dt>Loaded</dt><dd>${fmtDate(s.redump.loaded)}</dd>` : '<dt>List</dt><dd><span class="pill warn">Not loaded yet</span></dd>'}</dl>
@@ -985,11 +1038,6 @@ const Views = {
         <p style="margin:16px 0 10px">LibCrypt-protected discs need an SBI file to play properly. ${s.sbi.files ? `The vault has Redump's set of ${s.sbi.files} and adds the right one to each matching rip.` : 'The vault downloads Redump’s set of SBI files and adds the right one to each matching rip.'}</p>
         <button class="btn soft sm" data-act="sbi-fetch">${ic('refresh')} ${s.sbi.files ? 'Update' : 'Get'} the SBI set</button>
         <button class="btn ghost sm" data-act="sbi-upload">${ic('upload')} Upload an SBI set</button></div>
-      <div class="panel"><div class="panel-h"><h3>PSP loader files</h3></div>
-        <p>Every EBOOT.PBP needs Sony's PS1 loader inside. It isn't part of the vault, so add it from a PS1 Classic you own: upload its <b>EBOOT.PBP</b> (the vault takes DATA.PSP from it) and <b>PGD.BIN</b>.</p>
-        <div class="compat"><div><b>DATA.PSP</b><span>The loader that starts the game</span></div>${ld('DATA.PSP')}</div>
-        <div class="compat" style="margin-bottom:12px"><div><b>PGD.BIN</b><span>Goes at the end of every EBOOT</span></div>${ld('PGD.BIN')}</div>
-        <button class="btn ghost sm" data-act="loader-upload">${ic('upload')} Add files</button><input type="file" id="ldIn" multiple hidden></div>
       <div class="panel"><div class="panel-h"><h3>PlayStation DataCenter</h3></div>
         <p>Fills in game info, covers and screenshots by serial from <a href="${esc(s.psxdc.base)}" target="_blank" rel="noopener" style="color:var(--accent)">psxdatacenter.com</a>, a community site. Your own scans always come first; fetched images are marked PSXDC. The vault asks for one page at a time and keeps a copy, so the site isn't hammered.</p>
         <dl class="kv" style="margin:0 0 14px"><dt>Game lists</dt><dd>${s.psxdc.index ? `${Number(s.psxdc.index.entries).toLocaleString('en-GB')} serials · ${fmtDate(s.psxdc.index.updated)}` : 'Not read yet'}</dd><dt>Pages kept</dt><dd class="num">${s.psxdc.pages}</dd></dl>
@@ -998,6 +1046,8 @@ const Views = {
         <button class="btn ghost sm" data-act="psxdc-index">Update the lists</button>
         <p style="margin:16px 0 10px">Games with no front cover get box art from the <a href="https://github.com/libretro-thumbnails/Sony_-_PlayStation" target="_blank" rel="noopener" style="color:var(--accent)">libretro thumbnails</a> project, marked Web. ${s.covers.missing ? `${s.covers.missing} edition${s.covers.missing === 1 ? ' has' : 's have'} no front cover right now.` : 'Every edition has a front cover.'}</p>
         <button class="btn soft sm" data-act="covers-missing">${ic('image')} Find missing covers</button></div>
+`,
+      emulation: `
       <div class="panel"><div class="panel-h"><h3>PS1 BIOS for the console</h3><button class="btn ghost sm" data-act="bios-upload">${ic('upload')} Add</button></div>
         <p>Games run without one, but your own PS1's BIOS gives the best compatibility. Add .bin files, or the zips they came in. For each game the console uses the newest BIOS from the game's region.</p>
         ${bios.length ? (() => {
@@ -1009,18 +1059,25 @@ const Views = {
             ${regions.concat([null]).map(r => { const list = bios.filter(b => r ? b.region === r : !regions.includes(b.region)).sort((a, b) => Number(b.version || 0) - Number(a.version || 0)); return list.length ? `<h4>${r || 'Unknown region'}</h4>` + list.map(b => `<div class="compat"><div><b>${esc(label(b))}</b><span>${esc([b.version ? `Version ${b.version}` : 'Version unknown', b.name].join(' · '))}</span></div><button class="ibtn" data-act="del-bios" data-name="${esc(b.name)}" aria-label="Delete ${esc(b.name)}" title="Delete">${ic('trash')}</button></div>`).join('') : ''; }).join('')}</details>`;
         })() : '<span class="pill grey">None added</span>'}
         <input type="file" id="biosIn" multiple accept=".bin,.zip,.7z" hidden></div>
+      <div class="panel"><div class="panel-h"><h3>PSP loader files</h3></div>
+        <p>Every EBOOT.PBP needs Sony's PS1 loader inside. It isn't part of the vault, so add it from a PS1 Classic you own: upload its <b>EBOOT.PBP</b> (the vault takes DATA.PSP from it) and <b>PGD.BIN</b>.</p>
+        <div class="compat"><div><b>DATA.PSP</b><span>The loader that starts the game</span></div>${ld('DATA.PSP')}</div>
+        <div class="compat" style="margin-bottom:12px"><div><b>PGD.BIN</b><span>Goes at the end of every EBOOT</span></div>${ld('PGD.BIN')}</div>
+        <button class="btn ghost sm" data-act="loader-upload">${ic('upload')} Add files</button><input type="file" id="ldIn" multiple hidden></div>
+`,
+      safety: `
       <div class="panel"><div class="panel-h"><h3>Integrity check</h3></div>
         <p>Re-reads every disc master and compares it with the checksums recorded at import. Run it after moving disks or every few months to catch bit rot early.</p>
         <div id="verifyBox">${verifyBox(st)}</div></div>
       <div class="panel"><div class="panel-h"><h3>Backups</h3></div>
         <p>Back up the data folder with Hyper Backup, for example to your parents' NAS. Leave out <span class="mono">cache</span> and <span class="mono">tmp</span>: PSP and DuckStation files are made again on request from the masters.</p></div>
-      <div class="panel"><div class="panel-h"><h3>Apps</h3><button class="btn soft sm" data-act="add-console">${ic('plus')} Add app</button></div>
-        <p>The Mac app (ripping and burning) and the phone app each get their own key: open the app, and type the six-digit code it shows here under <b>Add app</b>. The phone app can only read your collection and keep the wanted list; the Mac app can only upload rips and fetch games to burn.</p>
-        <p style="margin:-4px 0 12px"><a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/android/PS1-Vault.apk">${ic('download')} Android app</a> <a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/mac/PS1-Disc-Tool.pkg">${ic('download')} Mac app</a></p>
-        ${S.appKeys.length ? S.appKeys.map(appRow).join('') : '<p class="hint" style="margin:0">No apps added yet.</p>'}
-        <details style="margin-top:14px"><summary class="hint">API token for your own scripts</summary>
+      <div class="panel"><div class="panel-h"><h3>API token</h3></div>
           <p class="hint">Full access to the vault, like your password. Don't put it in an app: apps get their own key above.</p>
-          <div class="cmd"><code>${esc(s.apiToken)}</code><button class="ibtn" data-act="copy" data-text="${esc(s.apiToken)}" data-label="Token copied" aria-label="Copy">${ic('copy')}</button></div></details></div>
+          <div class="cmd"><code>${esc(s.apiToken)}</code><button class="ibtn" data-act="copy" data-text="${esc(s.apiToken)}" data-label="Token copied" aria-label="Copy">${ic('copy')}</button></div></div>
+`,
+      general: `
+      <div class="panel"><div class="panel-h"><h3>Appearance</h3></div>
+        <div class="seg" role="group" aria-label="Theme">${['auto', 'light', 'dark'].map(t => `<button class="${theme === t ? 'on' : ''}" data-act="theme" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
       <div class="panel"><div class="panel-h"><h3>Server</h3></div>
         <dl class="kv" style="margin:0">
           <dt>Version</dt><dd>${esc(APP_NAME)} ${esc(s.version)}${s.build?.commit ? ` <span class="hint mono">· build ${esc(s.build.commit.slice(0, 7))}</span>` : ''}</dd>
@@ -1028,7 +1085,9 @@ const Views = {
           <dt>Inbox</dt><dd class="mono">${esc(s.inbox_dir)}</dd>
           <dt>Password</dt><dd>${s.auth_required ? '<span class="pill good">On</span>' : '<span class="pill bad">Off — set VAULT_PASSWORD</span>'}</dd>
         </dl></div>
-    </div>`;
+`,
+    };
+    return tabs + `<div class="set-grid">${panes[tab]}</div>`;
   },
   after_settings() {
     $('#biosIn')?.addEventListener('change', async (e) => { const fd = new FormData(); [...e.target.files].forEach(f => fd.append('files', f, f.name)); try { const r = await uploadForm('api/console/bios', fd); const n = r.saved.filter(b => !b.duplicate).length; toast(`${n} BIOS file${n === 1 ? '' : 's'} added${r.saved.length > n ? `, ${r.saved.length - n} already there` : ''}${r.skipped.length ? `, ${r.skipped.length} skipped (not a PS1 BIOS)` : ''}`); } catch (err) { toast(err.message); } render(); });
@@ -1252,9 +1311,8 @@ function modal({ title, lead = '', fields = [], values = {}, body = '', submit =
 }
 // ---------- consoles: pairing and keys ----------
 function addConsoleModal() {
-  const onConsole = S.route?.v === 'console';
-  modal({ title: onConsole ? 'Add a console' : 'Add an app', lead: onConsole ? 'Switch the console on: its TV shows a six-digit code.' : 'Open the app: it shows a six-digit code.', submit: 'Add',
-    fields: [{ name: 'code', label: onConsole ? 'Code on the TV' : 'Code in the app', placeholder: '123 456', full: true }, { name: 'name', label: 'Name (optional)', placeholder: onConsole ? 'Living room' : 'Ian’s Pixel', full: true }],
+  modal({ title: 'Add a device', lead: 'Switch the console on (its TV shows a six-digit code), or open the Mac or phone app and press Link.', submit: 'Add',
+    fields: [{ name: 'code', label: 'Six-digit code', placeholder: '123 456', full: true }, { name: 'name', label: 'Name (optional)', placeholder: 'Living room', full: true }],
     onSubmit: async (v) => { const r = await api('POST', 'api/console/pair', v); closeModal(); toast(`${r.name} is added. It continues by itself in a few seconds.`); render(); } });
 }
 function showKeyOnce(name, key) {
@@ -1479,10 +1537,11 @@ document.addEventListener('click', async (e) => {
   const act = el.dataset.act, id = Number(el.dataset.id);
   try {
     switch (act) {
-      case 'go': S.filter = { franchise: '', region: '' }; go(el.dataset.v); break;
+      case 'go': S.filter = { franchise: '', region: '' }; go(el.dataset.v, el.dataset.id ? { id: el.dataset.id } : undefined); break;
       case 'back': history.length > 1 ? history.back() : go('library'); break;
-      case 'fr': S.filter = { ...S.filter, franchise: el.dataset.c, wanted: false }; go('library'); break;
+      case 'fr': S.filter = { ...S.filter, franchise: el.dataset.c, wanted: false, state: el.dataset.c ? S.filter.state : '' }; go('library'); break;
       case 'wanted': S.filter = { franchise: '', region: S.filter.region, wanted: true }; go('library'); break;
+      case 'state': S.filter = { ...S.filter, wanted: false, state: S.filter.state === el.dataset.s ? '' : el.dataset.s }; go('library'); break;
       case 'open-game': go('game', { id }); break;
       case 'new-game': gameModal(); break;
       case 'edit-game': gameModal(S.game); break;
@@ -1512,6 +1571,7 @@ document.addEventListener('click', async (e) => {
       case 'bios-upload': $('#biosIn').click(); break;
       case 'del-bios': confirmBox(`Delete ${el.dataset.name}?`, 'Consoles keep their copy until they next start.', 'Delete', async () => { await api('DELETE', 'api/console/bios/' + encodeURIComponent(el.dataset.name)); render(); }); break;
       case 'ctab': go('console', { id: el.dataset.tab }); break;
+      case 'stab': go('settings', { id: el.dataset.tab }); break;
       case 'add-console': addConsoleModal(); break;
       case 'edit-console': case 'edit-app': consoleKeyModal(id); break;
       case 'make-console-key': e.preventDefault?.(); makeKeyModal(); break;

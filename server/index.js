@@ -168,7 +168,7 @@ function coverFor(editionIds) {
 }
 
 app.get('/api/games', (req, res) => {
-  const { q: term, franchise, region, wanted } = req.query;
+  const { q: term, franchise, region, wanted, state } = req.query;
   let games = store.all('SELECT * FROM games ORDER BY title COLLATE NOCASE');
   if (franchise) games = games.filter((g) => g.franchise === franchise);
   if (term) {
@@ -196,6 +196,8 @@ app.get('/api/games', (req, res) => {
       };
     })
       .filter((g) => (!region || g.regions.includes(region)) && (!wanted || !g.owned))
+      // quick filters: owned games whose rips aren't verified yet, or that have no rip at all
+      .filter((g) => !state || (state === 'unverified' ? g.owned && g.discs > 0 && !g.verified : state === 'unripped' ? g.owned && g.discs === 0 : true))
   );
 });
 

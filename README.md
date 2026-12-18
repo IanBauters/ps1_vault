@@ -96,11 +96,11 @@ Lay the reader flat with the disc resting on it, centred over the antenna.
 1. Download the [SD card image](https://github.com/IanBauters/ps1_vault/releases/latest/download/ps1-console.img.xz).
 2. Write it with Raspberry Pi Imager: **Choose OS → Use custom**.
 3. Open the card's `bootfs` on your Mac and edit **ps1console.txt**: the vault address (as you open it in the browser), a name, and your Wi-Fi. The Wi-Fi password is removed from the file once it has been used.
-4. Put the card in the Pi, connect the TV and switch it on. The TV shows a six-digit code: on the vault's Console page, press **Add console** and type it. The console continues by itself.
+4. Put the card in the Pi, connect the TV and switch it on. The TV shows a six-digit code: in the vault under **Play → Devices**, press **Add device** and type it. The console continues by itself.
 
 ### Console keys
 
-Every console has its own key, like an API key. The vault keeps only a scrambled copy, and a console key only opens what a console needs (games, saves, BIOS files, covers and its updates). Under **Console → Consoles** you can rename a console, make it a new key, or remove it: a removed console stops straight away and shows a new code on its TV. No TV at hand? **Console → Discs → Make a key** shows a key once, to paste as `vault_key=` in `ps1console.txt`; the console takes it out of the file after use.
+Every console has its own key, like an API key. The vault keeps only a scrambled copy, and a console key only opens what a console needs (games, saves, BIOS files, covers and its updates). Under **Play → Devices** you can rename a console, make it a new key, or remove it: a removed console stops straight away and shows a new code on its TV. No TV at hand? **Play → Devices → Make a key** shows a key once, to paste as `vault_key=` in `ps1console.txt`; the console takes it out of the file after use.
 
 Consoles from before 0.4 used the vault's API token. They get their own key automatically after updating, and the API token is then replaced.
 

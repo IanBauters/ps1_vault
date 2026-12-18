@@ -117,7 +117,7 @@ function svgFor(sc) {
       // pairing: the code you type in the vault, digits spaced like the vault shows them
       const code = String(sc.code || '').replace(/(\d{3})(\d{3})/, '$1 $2');
       main = head('Add this console to your vault', 330, 64) +
-        sub('In the vault, open Console and press Add console. Then type:', 420) +
+        sub('In the vault, open Play → Devices and press Add device. Then type:', 420) +
         `<text x="${W / 2}" y="610" font-size="170" font-weight="700" text-anchor="middle" letter-spacing="12" fill="${INK}" font-family="${FONT}">${esc(code)}</text>` +
         sub(sc.vault || '', 720, 32, ACC) + sub(sc.message || 'The code changes every 10 minutes', 790, 30, DIM);
       break;

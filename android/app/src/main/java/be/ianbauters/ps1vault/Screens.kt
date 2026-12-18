@@ -479,7 +479,7 @@ private fun LinkScreen(vm: AppVM) {
             ) { Text("Link to my vault", style = MaterialTheme.typography.labelLarge) }
         } else {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(w.banner).padding(24.dp)) {
-                Text("In the vault, open Settings → Apps → Add app, and type:", style = MaterialTheme.typography.bodyMedium, color = w.bannerInk)
+                Text("In the vault, open Play → Devices → Add device, and type:", style = MaterialTheme.typography.bodyMedium, color = w.bannerInk)
                 Spacer(Modifier.height(14.dp))
                 Text(code!!.chunked(3).joinToString(" "), style = MaterialTheme.typography.displaySmall.copy(fontSize = 52.sp, letterSpacing = 4.sp), color = w.bannerInk, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))

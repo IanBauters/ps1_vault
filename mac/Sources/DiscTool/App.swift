@@ -257,10 +257,10 @@ struct VaultSheet: View {
                 Label("Linked to \(m.vault.base?.host ?? "the vault") as \(m.vaultName)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 Toggle("Send rips to the vault when done", isOn: $m.uploadToVault)
                 Toggle("Then remove them from this Mac, if the vault verified them", isOn: $m.removeAfterVerified).disabled(!m.uploadToVault)
-                Text("To unlink, remove this Mac in the vault under Settings → Apps, or unlink here.").font(.callout).foregroundStyle(.secondary)
+                Text("To unlink, remove this Mac in the vault under Play → Devices, or unlink here.").font(.callout).foregroundStyle(.secondary)
                 HStack { Button("Unlink") { m.unlinkVault() }; Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
             } else if let code = m.pairCode {
-                Text("In the vault, open Settings → Apps → Add app, and type:").foregroundStyle(.secondary)
+                Text("In the vault, open Play → Devices → Add device, and type:").foregroundStyle(.secondary)
                 Text(String(code.prefix(3)) + " " + String(code.suffix(3))).font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .center).textSelection(.enabled)
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for the vault… the code changes every 10 minutes.").font(.callout).foregroundStyle(.secondary) }
