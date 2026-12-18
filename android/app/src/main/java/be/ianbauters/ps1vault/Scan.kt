@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -126,7 +127,7 @@ private fun TeachSheet(vm: AppVM, games: List<Game>, code: String, onClose: () -
             Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (pick == null) "Which game is it?" else "Which edition?", style = MaterialTheme.typography.headlineSmall, color = w.ink, modifier = Modifier.weight(1f))
                 androidx.compose.material3.IconButton(onClick = { if (pick != null) pick = null else onClose() }) {
-                    Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Close", tint = w.ink)
+                    Icon(Icons.Rounded.Close, "Close", tint = w.ink)
                 }
             }
             Text("Barcode $code", style = MaterialTheme.typography.bodySmall, color = w.sub)
