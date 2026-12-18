@@ -1016,6 +1016,7 @@ const Views = {
         <p>Back up the data folder with Hyper Backup, for example to your parents' NAS. Leave out <span class="mono">cache</span> and <span class="mono">tmp</span>: PSP and DuckStation files are made again on request from the masters.</p></div>
       <div class="panel"><div class="panel-h"><h3>Apps</h3><button class="btn soft sm" data-act="add-console">${ic('plus')} Add app</button></div>
         <p>The Mac app (ripping and burning) and the phone app each get their own key: open the app, and type the six-digit code it shows here under <b>Add app</b>. The phone app can only read your collection and keep the wanted list; the Mac app can only upload rips and fetch games to burn.</p>
+        <p style="margin:-4px 0 12px"><a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/android/PS1-Vault.apk">${ic('download')} Android app</a> <a class="btn soft sm" href="https://github.com/IanBauters/ps1_vault/releases/download/mac/PS1-Disc-Tool.pkg">${ic('download')} Mac app</a></p>
         ${S.appKeys.length ? S.appKeys.map(appRow).join('') : '<p class="hint" style="margin:0">No apps added yet.</p>'}
         <details style="margin-top:14px"><summary class="hint">API token for your own scripts</summary>
           <p class="hint">Full access to the vault, like your password. Don't put it in an app: apps get their own key above.</p>
