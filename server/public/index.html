@@ -118,9 +118,9 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .ov-main { container-type: inline-size; min-width: 0; }
 .cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @container (min-width: 740px) { .cats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-/* Recently added: as many columns as fit, always exactly two rows (extra cards collapse into hidden rows). */
-.cards.recent { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); grid-template-rows: auto auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; padding: 4px; margin: -4px; }
-.cards.recent > .card { margin-bottom: 18px; }
+/* Recently added: as many columns as fit, exactly two full rows; fitShelves() hides the rest. */
+.cards.recent { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
+.cards.recent > .card[hidden] { display: none; }
 .cat { display: flex; align-items: center; gap: 10px; padding: 16px 14px; min-width: 0; border-radius: var(--r-md); border: 0; background: var(--tile); font-size: 14.5px; font-weight: 500; text-align: left; color: var(--ink); }
 .cat svg { color: var(--muted); width: 20px; height: 20px; }
 .cat .cn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -733,11 +733,26 @@ async function render() {
   try {
     const fn = Views[S.route.v] || Views.overview;
     view.innerHTML = await fn();
+    fitShelves();
     Views['after_' + S.route.v]?.();
   } catch (e) {
     if (e.message === 'Sign in first') return;
     view.innerHTML = `<div class="empty"><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="btn" data-act="go" data-v="overview">Back to Overview</button></div>`;
   }
+}
+/** Shelves show exactly two full rows: as many cards as fit side by side, twice. */
+let shelfWatch;
+function fitShelves() {
+  shelfWatch?.disconnect();
+  const shelves = [...document.querySelectorAll('.cards.recent')];
+  if (!shelves.length) return;
+  const fit = () => shelves.forEach((el) => {
+    const cols = getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+    [...el.children].forEach((c, i) => { c.hidden = i >= cols * 2; });
+  });
+  fit();
+  shelfWatch = new ResizeObserver(fit);
+  shelves.forEach((el) => shelfWatch.observe(el));
 }
 const setTitle = (t) => { $('#title').textContent = t; document.title = t === 'Overview' ? APP_NAME : `${t} · ${APP_NAME}`; };
 
