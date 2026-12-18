@@ -28,11 +28,13 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | tr -d ' \n\r' | base64 -d > "$RUNNER_TEMP/ps1vault.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/ps1vault.jks" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=ps1vault-keystore" >> "$GITHUB_ENV"
           else
             echo "::warning::No ANDROID_KEYSTORE_B64 secret: this APK is signed with a throwaway key"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ps1vault.jks" -storetype PKCS12 -alias ps1vault -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass ps1vault-keystore -keypass ps1vault-keystore -dname "CN=PS1 Vault test build" >/dev/null
           fi
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/ps1vault.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=ps1vault-keystore" >> "$GITHUB_ENV"
 
       - name: Build
         run: |
