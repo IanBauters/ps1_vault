@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS console_keys (
   last_ip TEXT
 );
 `);
+// what the key is for: a console, the Mac ripping app or the phone app
+try { store.db.exec("ALTER TABLE console_keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'console'"); } catch { /* already there */ }
+const KINDS = ['console', 'mac', 'phone'];
+const kindOf = (k) => (KINDS.includes(k) ? k : 'console');
 
 const PREFIX = 'pk_';
 const hash = (k) => crypto.createHash('sha256').update(String(k)).digest('hex');
@@ -33,11 +37,11 @@ function uniqueName(name) {
 }
 
 /** A new key; the only time the key itself is seen. */
-function create(name) {
+function create(name, kind = 'console') {
   const key = PREFIX + crypto.randomBytes(24).toString('base64url');
   const n = uniqueName(name);
-  const r = store.run('INSERT INTO console_keys(name, hash, hint) VALUES(?,?,?)', n, hash(key), key.slice(-4));
-  return { id: Number(r.lastInsertRowid), name: n, key };
+  const r = store.run('INSERT INTO console_keys(name, hash, hint, kind) VALUES(?,?,?,?)', n, hash(key), key.slice(-4), kindOf(kind));
+  return { id: Number(r.lastInsertRowid), name: n, key, kind: kindOf(kind) };
 }
 
 /** The console this key belongs to, or null. Records when and from where it was used. */
@@ -49,17 +53,17 @@ function check(key, ip) {
   if (!k.last_used || Date.now() - Date.parse(k.last_used + 'Z') > 60000 || k.last_ip !== ip) {
     store.run("UPDATE console_keys SET last_used = datetime('now'), last_ip = ? WHERE id = ?", ip || null, k.id);
   }
-  return { id: k.id, name: k.name };
+  return { id: k.id, name: k.name, kind: k.kind || 'console' };
 }
 
 const isDeviceKey = (key) => String(key || '').startsWith(PREFIX);
 
 function list() {
-  return store.all('SELECT id, name, hint, created_at, last_used, last_ip FROM console_keys ORDER BY name');
+  return store.all('SELECT id, name, kind, hint, created_at, last_used, last_ip FROM console_keys ORDER BY name');
 }
 
 function get(id) {
-  return store.get('SELECT id, name, hint, created_at, last_used, last_ip FROM console_keys WHERE id = ?', id);
+  return store.get('SELECT id, name, kind, hint, created_at, last_used, last_ip FROM console_keys WHERE id = ?', id);
 }
 
 function rename(id, name) {
@@ -85,7 +89,7 @@ function revoke(id) {
   const k = get(id);
   if (!k) throw err('No such console', 404);
   store.run('DELETE FROM console_keys WHERE id = ?', id);
-  store.run('DELETE FROM devices WHERE name = ?', k.name);
+  if (k.kind === 'console') store.run('DELETE FROM devices WHERE name = ?', k.name);
   return { ok: true };
 }
 
@@ -100,7 +104,7 @@ function prune() {
 }
 
 /** The console asks to be paired: it gets a code to show on the TV and a secret to poll with. */
-function startPairing(name) {
+function startPairing(name, kind = 'console') {
   prune();
   if (pairings.size >= 20) throw err('Too many consoles waiting to be added, try again in a few minutes', 429);
   let code;
@@ -108,7 +112,7 @@ function startPairing(name) {
   while ([...pairings.values()].some((p) => p.code === code));
   const id = crypto.randomBytes(9).toString('base64url');
   const secret = crypto.randomBytes(24).toString('base64url');
-  pairings.set(id, { code, secret, name: String(name || 'Console').slice(0, 40), expires: Date.now() + PAIR_MS, key: null, attempts: 0 });
+  pairings.set(id, { code, secret, kind: kindOf(kind), name: String(name || 'Console').slice(0, 40), expires: Date.now() + PAIR_MS, key: null, attempts: 0 });
   return { id, secret, code, expires_in: PAIR_MS / 1000 };
 }
 
@@ -119,10 +123,10 @@ function approvePairing(code, name) {
   const entry = [...pairings.entries()].find(([, p]) => p.code === c && !p.key);
   if (!entry) throw err('That code isn’t (or no longer) on a console. Check the TV: codes change every 10 minutes.', 404);
   const [, p] = entry;
-  const made = create(name || p.name);
+  const made = create(name || p.name, p.kind);
   p.key = made.key;
   p.name = made.name;
-  return { id: made.id, name: made.name };
+  return { id: made.id, name: made.name, kind: made.kind };
 }
 
 /** The console polls; it gets its key once, after which the pairing is gone. */
@@ -141,4 +145,4 @@ function pollPairing(id, secret) {
   return { status: 'done', key: p.key, name: p.name };
 }
 
-module.exports = { create, check, isDeviceKey, list, get, rename, renew, revoke, startPairing, approvePairing, pollPairing, PREFIX };
+module.exports = { KINDS, create, check, isDeviceKey, list, get, rename, renew, revoke, startPairing, approvePairing, pollPairing, PREFIX };

@@ -469,6 +469,12 @@ app.post('/api/upload', upload.array('files', 500), (req, res) => {
   res.json({ jobs: ids });
 });
 
+app.get('/api/jobs/:id', (req, res) => {
+  const j = store.get('SELECT id, kind, title, status, progress, message, result, error, updated_at FROM jobs WHERE id = ?', id(req));
+  if (!j) return res.status(404).json({ error: 'No such job' });
+  res.json({ ...j, result: j.result ? JSON.parse(j.result) : null });
+});
+
 app.get('/api/jobs', (req, res) => {
   res.json(store.all("SELECT * FROM jobs WHERE status IN ('queued','running') OR updated_at > datetime('now', '-1 day') ORDER BY id DESC LIMIT 50").map((j) => ({ ...j, result: j.result ? JSON.parse(j.result) : null })));
 });
@@ -548,7 +554,7 @@ app.get('/api/console/overview', send(() => ({
   settings: consoleLib.settings(),
   tags: consoleLib.listTags(),
   devices: consoleLib.listDevices(),
-  keys: keys.list(),
+  keys: keys.list().filter((k) => k.kind === 'console'),
   sessions: consoleLib.recentSessions(),
   saves: consoleLib.listSaves(),
   bios: consoleLib.listBios(),
@@ -574,11 +580,11 @@ app.delete('/api/console/devices/:name', send((req) => (consoleLib.deleteDevice(
 // the console asks; the TV shows the code; you type it in the vault
 app.post('/api/pair/start', send((req) => {
   if (!auth.pairAllowed(req.ip)) throw Object.assign(new Error('Too many requests, wait a few minutes'), { status: 429 });
-  return keys.startPairing(req.body?.name);
+  return keys.startPairing(req.body?.name, req.body?.kind);
 }));
 app.get('/api/pair/:id', send((req) => keys.pollPairing(req.params.id, String(req.query.secret || ''))));
 app.post('/api/console/pair', send((req) => keys.approvePairing(req.body?.code, req.body?.name)));
-app.get('/api/console/keys', send(() => keys.list()));
+app.get('/api/console/keys', send((req) => keys.list().filter((k) => !req.query.kind || k.kind === req.query.kind)));
 app.post('/api/console/keys', send((req) => keys.create(req.body?.name)));
 app.patch('/api/console/keys/:id', send((req) => keys.rename(id(req), req.body?.name)));
 app.post('/api/console/keys/:id/renew', send((req) => keys.renew(id(req))));
@@ -733,10 +739,69 @@ app.get('/api/console/player.sig', (req, res) => {
   res.type('text/plain').sendFile(PLAYER_TGZ + '.sig');
 });
 
-// Compact list for the phone app.
+// Compact list for the phone and Mac apps.
 app.get('/api/collection', (req, res) => {
-  const rows = store.all('SELECT e.id, e.game_id, g.title, g.franchise, e.label, e.region, e.languages, e.serial, e.barcode, e.owned FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title');
-  res.json({ updated: new Date().toISOString(), editions: rows.map((r) => ({ ...r, owned: !!r.owned })) });
+  const rows = store.all(`SELECT e.id, e.game_id, g.title, g.franchise, g.developer, g.year, e.label, e.region, e.languages, e.serial, e.barcode, e.owned,
+      e.cond_disc, e.cond_case, e.cond_booklet,
+      (SELECT COUNT(*) FROM edition_discs x WHERE x.edition_id = e.id) AS discs,
+      (SELECT COUNT(*) FROM edition_discs x JOIN dumps d ON d.id = x.dump_id WHERE x.edition_id = e.id AND d.verified = 1) AS verified_discs
+    FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title`);
+  res.json({
+    updated: new Date().toISOString(),
+    editions: rows.map((r) => ({ ...r, owned: !!r.owned, verified: r.discs > 0 && r.verified_discs === r.discs, cover: consoleLib.coverUrl(r.id) })),
+  });
+});
+
+// ---------- the apps (Mac, phone) ----------
+app.get('/api/app/hello', (req, res) => res.json({ ok: true, name: req.device?.name || null, kind: req.device?.kind || 'admin', vault: config.appName, version: VERSION }));
+
+// The Mac app names a fresh rip after the game: from your vault, else from PlayStation DataCenter's list.
+app.get('/api/ripper/serial/:serial', (req, res) => {
+  const serial = String(req.params.serial).toUpperCase().replace(/[_.]/g, '-').replace(/^([A-Z]{4})-?(\d{3})-?(\d{2})$/, '$1-$2$3');
+  const ed = store.get('SELECT e.id, e.region, e.owned, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.serial = ?', serial);
+  if (ed) return res.json({ serial, title: ed.title, region: ed.region, inVault: true, editionId: ed.id });
+  const px = store.get('SELECT * FROM psxdc_index WHERE serial = ? LIMIT 1', serial);
+  res.json({ serial, title: px?.title || null, region: px?.region || null, inVault: false });
+});
+
+// The phone: look a game up by title or serial, also games not in the vault yet
+app.get('/api/phone/search', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json([]);
+  const serialQ = /^[a-z]{4}[-_ ]?\d{3}\.?\d{2}$/i.test(q);
+  const rows = serialQ
+    ? store.all('SELECT * FROM psxdc_index WHERE replace(serial, \'-\', \'\') = ? LIMIT 5', q.toUpperCase().replace(/[-_ .]/g, ''))
+    : psxdc.search(q, 30);
+  res.json(rows.map((r) => {
+    const ed = store.get('SELECT id, owned FROM editions WHERE serial = ?', r.serial);
+    return { serial: r.serial, title: r.title, region: r.region || null, editionId: ed?.id || null, owned: ed ? !!ed.owned : false, wanted: ed ? !ed.owned : false };
+  }));
+});
+
+// The phone's heart: put a release on the wanted list…
+app.post('/api/phone/wanted', (req, res) => {
+  const serial = String(req.body?.serial || '').trim().toUpperCase();
+  const title = String(req.body?.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Which game?' });
+  if (serial) {
+    const have = store.get('SELECT id, owned FROM editions WHERE serial = ?', serial);
+    if (have) return res.json({ editionId: have.id, owned: !!have.owned, wanted: !have.owned });
+  }
+  const franchise = /star wars/i.test(title) ? 'Star Wars' : /pixar|toy story|bug's life|luizenleven|monsters|nemo|incredibles|cars/i.test(title) ? 'Pixar' : 'Disney';
+  const game = store.get('SELECT id FROM games WHERE lower(title) = lower(?)', title);
+  const gameId = game ? game.id : Number(store.run('INSERT INTO games(title, franchise) VALUES(?, ?)', title, franchise).lastInsertRowid);
+  const r = store.run("INSERT INTO editions(game_id, label, region, serial, owned) VALUES(?, 'Original', ?, ?, 0)", gameId, req.body?.region || null, serial || null);
+  const editionId = Number(r.lastInsertRowid);
+  if (psxdc.info().auto && serial) queueLookup(editionId); // cover and details, when online
+  res.json({ editionId, owned: false, wanted: true });
+});
+// …and take it off again (only a wanted entry: nothing you own, nothing with files)
+app.delete('/api/phone/wanted/:id', (req, res) => {
+  const e = store.get('SELECT owned FROM editions WHERE id = ?', id(req));
+  if (!e) return res.json({ ok: true });
+  if (e.owned) return res.status(409).json({ error: 'That one is in your collection' });
+  if (store.get('SELECT 1 x FROM edition_discs WHERE edition_id = ?', id(req))) return res.status(409).json({ error: 'That edition has files in the vault' });
+  res.json({ ok: true, ...removal.deleteEdition(id(req)) });
 });
 
 // ---------- front end ----------

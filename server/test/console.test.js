@@ -288,3 +288,51 @@ test('the bin/cue download is a working zip', async () => {
   assert.match(out, /\.cue/);
   assert.match(out, /\.bin/);
 });
+
+test('app keys: the Mac and phone apps only get what they need', async () => {
+  // pair a phone the same way as a console: the app asks, you type its code
+  const anon = as('');
+  const start = await anon('POST', '/api/pair/start', { name: 'Pixel', kind: 'phone' });
+  const ok = await api('POST', '/api/console/pair', { code: start.body.code });
+  assert.equal(ok.body.kind, 'phone');
+  const phoneKey = (await anon('GET', `/api/pair/${start.body.id}?secret=${start.body.secret}`)).body.key;
+  const phone = as(phoneKey);
+  assert.equal((await phone('GET', '/api/app/hello')).body.kind, 'phone');
+  const col = await phone('GET', '/api/collection');
+  assert.equal(col.status, 200);
+  assert.ok(Array.isArray(col.body.editions));
+  assert.ok('verified' in col.body.editions[0] && 'cover' in col.body.editions[0]);
+  for (const [m, u] of [['POST', '/api/console/heartbeat'], ['POST', '/api/upload'], ['GET', '/api/games'], ['GET', `/download/edition/${test.editionId}/bincue`], ['GET', '/api/settings']]) {
+    assert.equal((await phone(m, u)).status, 403, `phone ${m} ${u}`);
+  }
+  // the heart: a wanted release goes on the list and can come off again
+  const w = await phone('POST', '/api/phone/wanted', { serial: 'SLES-99998', title: 'Test Wanted Game', region: 'PAL' });
+  assert.equal(w.status, 200);
+  assert.equal(w.body.wanted, true);
+  const again = await phone('POST', '/api/phone/wanted', { serial: 'SLES-99998', title: 'Test Wanted Game' });
+  assert.equal(again.body.editionId, w.body.editionId, 'no duplicates');
+  assert.ok((await phone('GET', '/api/collection')).body.editions.some((e) => e.serial === 'SLES-99998' && !e.owned));
+  assert.equal((await phone('DELETE', `/api/phone/wanted/${w.body.editionId}`)).status, 200);
+  // something you own can't be taken off from the phone
+  assert.equal((await phone('DELETE', `/api/phone/wanted/${test.editionId}`)).status, 409);
+
+  // the Mac app
+  const mac = await api('POST', '/api/console/keys', { name: 'MacBook' });
+  assert.equal(mac.body.kind, 'console', 'keys made in the vault are console keys unless said otherwise');
+  const s2 = await anon('POST', '/api/pair/start', { name: 'MacBook Pro', kind: 'mac' });
+  await api('POST', '/api/console/pair', { code: s2.body.code });
+  const macKey = (await anon('GET', `/api/pair/${s2.body.id}?secret=${s2.body.secret}`)).body.key;
+  const m = as(macKey);
+  assert.equal((await m('GET', '/api/app/hello')).body.kind, 'mac');
+  assert.equal((await m('GET', '/api/collection')).status, 200);
+  assert.equal((await m('GET', `/download/edition/${test.editionId}/bincue`)).status, 200);
+  const named = await m('GET', '/api/ripper/serial/SLES_123.45');
+  assert.equal(named.status, 200);
+  assert.equal(named.body.serial, 'SLES-12345');
+  for (const [mm, u] of [['POST', '/api/phone/wanted'], ['DELETE', '/api/games/1'], ['POST', '/api/console/heartbeat'], ['GET', '/api/settings']]) {
+    assert.equal((await m(mm, u)).status, 403, `mac ${mm} ${u}`);
+  }
+  // app keys show under Settings, not among the consoles
+  const ov = await api('GET', '/api/console/overview');
+  assert.ok(!ov.body.keys.some((k) => k.kind !== 'console'));
+});

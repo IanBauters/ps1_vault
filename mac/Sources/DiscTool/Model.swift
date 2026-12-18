@@ -10,7 +10,7 @@ struct Track: Identifiable, Equatable {
     let sha1: String
 }
 
-enum JobKind: String { case rip = "Rip", burn = "Burn", check = "Check", test = "Drive test" }
+enum JobKind: String { case rip = "Rip", burn = "Burn", check = "Check", test = "Drive test", upload = "Upload", fetch = "Download" }
 
 @MainActor
 final class Model: ObservableObject {
@@ -24,7 +24,7 @@ final class Model: ObservableObject {
     @Published var findings: [String] = [] // offset, errors, protection: the lines that matter
 
     // rip settings
-    @Published var ripName = "PS1 disc"
+    @Published var ripName = ""   // empty: named after the game once the disc is read
     @Published var ripFolder: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("PS1 Rips")
 
     // burn settings
@@ -40,6 +40,7 @@ final class Model: ObservableObject {
 
     init() {
         refreshDrive()
+        checkVault()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshDrive() }
         }
@@ -86,7 +87,8 @@ final class Model: ObservableObject {
     private func fullRip(disk: String) {
         guard let redumper = Tools.url("redumper") else { return }
         sectorErrors = 0
-        let name = safeName(ripName)
+        let custom = !ripName.trimmingCharacters(in: .whitespaces).isEmpty
+        let name = custom ? safeName(ripName) : "Rip \(Self.stamp())"
         let dir = ripFolder.appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         say("Ripping \(drive?.name ?? "") \(disk) to \(dir.path)")
@@ -102,13 +104,228 @@ final class Model: ObservableObject {
                 self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. The report has the details.")
             } else if code != 0 && self.log.suffix(30).contains(where: { $0.contains("data errors detected") }) {
                 // a few sectors couldn't be read: everything else is saved, so only those need another try
-                self.unfinished = UnfinishedRip(folder: dir.path, name: name, order: order)
+                self.unfinished = UnfinishedRip(folder: dir.path, name: name, order: order, custom: custom)
                 self.finish(false, "\(self.badSectorsLeft() ?? 0) sector\(self.badSectorsLeft() == 1 ? "" : "s") couldn't be read. Clean the disc, then press Retry bad sectors.")
             } else if code == 0 {
                 self.unfinished = nil
-                self.finish(true, "Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(dir.path)")
+                self.completeRip(folder: dir, name: name, custom: custom, verifiedCopy: true)
             } else {
                 self.finish(false, "redumper stopped with code \(code). The report has the details.")
+            }
+        }
+    }
+
+    // MARK: a finished rip: name it, tidy up, send it to the vault
+
+    static func stamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return f.string(from: Date())
+    }
+
+    /// The serial redumper read from the disc ("serial: SLES-03098").
+    private func serialFromLog() -> String? {
+        log.reversed().first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("serial:") }?
+            .components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces)
+    }
+
+    private func completeRip(folder: URL, name: String, custom: Bool, verifiedCopy: Bool) {
+        Task { @MainActor in
+            var dir = folder
+            var final = name
+            // redumper's working files: only needed while sectors still have to be read
+            let fm = FileManager.default
+            for ext in ["scram", "state", "subcode", "toc", "fulltoc", "cdtext", "skeleton", "physical", "manufacturer", "pma", "atip"] {
+                try? fm.removeItem(at: folder.appendingPathComponent("\(name).\(ext)"))
+            }
+            if !custom, let serial = serialFromLog() {
+                let title = vaultLinked ? await vault.title(forSerial: serial) : nil
+                final = safeName(title.map { "\($0) (\(serial))" } ?? serial)
+                if let renamed = rename(folder: folder, from: name, to: final) { dir = renamed } else { final = name }
+            }
+            readRedumperLog(dir.appendingPathComponent("\(final).log"))
+            lastRipFolder = dir
+            let what = "\(final): \(tracks.count) track\(tracks.count == 1 ? "" : "s")"
+            if vaultLinked && uploadToVault {
+                finish(verifiedCopy, "Ripped \(what). Sending it to the vault…")
+                await send(folder: dir, name: final)
+            } else {
+                finish(verifiedCopy, verifiedCopy ? "Ripped \(what), in \(dir.path)" : "Finished with gaps: \(what). The vault will show it as not verified.")
+            }
+        }
+    }
+
+    /// Renames the rip's files and folder after the game, and fixes the .cue to match.
+    private func rename(folder: URL, from old: String, to new: String) -> URL? {
+        let fm = FileManager.default
+        guard old != new, let items = try? fm.contentsOfDirectory(atPath: folder.path) else { return folder }
+        for item in items where item.hasPrefix(old) {
+            let target = new + item.dropFirst(old.count)
+            let src = folder.appendingPathComponent(item), dst = folder.appendingPathComponent(String(target))
+            if item.lowercased().hasSuffix(".cue"), let text = try? String(contentsOf: src, encoding: .utf8) {
+                try? text.replacingOccurrences(of: "\"\(old)", with: "\"\(new)").write(to: dst, atomically: true, encoding: .utf8)
+                if dst != src { try? fm.removeItem(at: src) }
+            } else {
+                try? fm.moveItem(at: src, to: dst)
+            }
+        }
+        var newFolder = folder.deletingLastPathComponent().appendingPathComponent(new)
+        if fm.fileExists(atPath: newFolder.path) { newFolder = folder.deletingLastPathComponent().appendingPathComponent("\(new) \(Self.stamp())") }
+        do { try fm.moveItem(at: folder, to: newFolder) } catch { return folder }
+        return newFolder
+    }
+
+    // MARK: the vault
+
+    let vault = Vault()
+    @Published var vaultLinked = false
+    @Published var vaultName = ""
+    @Published var vaultAddress = UserDefaults.standard.string(forKey: "vaultURL") ?? ""
+    @Published var pairCode: String?
+    @Published var pairMessage: String?
+    @Published var uploadToVault = UserDefaults.standard.object(forKey: "uploadToVault") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(uploadToVault, forKey: "uploadToVault") }
+    }
+    @Published var removeAfterVerified = UserDefaults.standard.object(forKey: "removeAfterVerified") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(removeAfterVerified, forKey: "removeAfterVerified") }
+    }
+    @Published var transfer: Double?        // 0…1 while uploading or downloading
+    @Published var openInVault: URL?
+    @Published var lastRipFolder: URL?
+    @Published var vaultEditions: [VaultEdition] = []
+    private var burnTemp: URL?
+    private var pairing: Task<Void, Never>?
+
+    func checkVault() {
+        guard vault.isLinked else { vaultLinked = false; return }
+        Task { @MainActor in
+            do {
+                vaultName = try await vault.hello()
+                vaultLinked = true
+            } catch let e as VaultError where e.status == 401 {
+                vault.forget()
+                vaultLinked = false
+                pairMessage = e.message
+            } catch {
+                vaultLinked = vault.isLinked // offline for now: keep the key
+            }
+        }
+    }
+
+    /// Shows a code to type in the vault (Settings → Apps → Add app) and waits for it.
+    func startPairing() {
+        pairing?.cancel()
+        pairMessage = nil
+        do { try vault.setAddress(vaultAddress) } catch { pairMessage = error.localizedDescription; return }
+        vaultAddress = vault.base?.absoluteString ?? vaultAddress
+        pairing = Task { @MainActor in
+            while !Task.isCancelled {
+                do {
+                    let p = try await vault.pairStart(name: Host.current().localizedName ?? "Mac")
+                    pairCode = p.code
+                    for _ in 0..<200 {
+                        try await Task.sleep(nanoseconds: 3_000_000_000)
+                        if Task.isCancelled { return }
+                        if try await vault.pairPoll(id: p.id, secret: p.secret) != nil {
+                            pairCode = nil
+                            checkVault()
+                            return
+                        }
+                    }
+                } catch let e as VaultError where e.status == 410 || e.status == 403 {
+                    continue // a fresh code
+                } catch {
+                    pairCode = nil
+                    pairMessage = error.localizedDescription
+                    return
+                }
+            }
+        }
+    }
+
+    func cancelPairing() {
+        pairing?.cancel()
+        pairCode = nil
+    }
+
+    func unlinkVault() {
+        vault.forget()
+        vaultLinked = false
+        vaultName = ""
+    }
+
+    /// Uploads the .bin/.cue (and .sbi) and waits for the vault's verdict.
+    func send(folder: URL, name: String) async {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["bin", "cue", "sbi"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard files.contains(where: { $0.pathExtension.lowercased() == "cue" }) else { return finish(false, "No .cue in \(folder.lastPathComponent) to send") }
+        running = .upload
+        transfer = 0
+        openInVault = nil
+        say("Uploading \(files.map(\.lastPathComponent).joined(separator: ", ")) to the vault…")
+        do {
+            let job = try await vault.upload(files: files, name: name) { [weak self] p in self?.transfer = p }
+            transfer = nil
+            progress = "The vault is checking it against Redump…"
+            let rep = try await vault.waitForJob(job) { [weak self] m in self?.progress = m }
+            let discs = rep["discs"] as? [[String: Any]] ?? []
+            let verified = !discs.isEmpty && discs.allSatisfy { ($0["verified"] as? Bool) == true || ($0["verified"] as? Int) == 1 }
+            let redumpName = discs.first?["title"] as? String
+            if let g = rep["gameId"] as? Int { openInVault = vault.gameURL(gameId: g) }
+            if verified && removeAfterVerified {
+                try? FileManager.default.removeItem(at: folder)
+                lastRipFolder = nil
+                say("Removed the copy on this Mac: the vault has it, verified.")
+            }
+            if discs.isEmpty {
+                let why = (rep["skipped"] as? [String])?.joined(separator: "; ") ?? ""
+                finish(false, "The vault didn't take it\(why.isEmpty ? "" : ": " + why)")
+            } else {
+                finish(verified, verified ? "Redump verified\(redumpName.map { ": " + $0 } ?? "")" : "In the vault, but not verified\(redumpName.map { " (" + $0 + ")" } ?? ""). The game page shows why.")
+            }
+        } catch {
+            transfer = nil
+            finish(false, "Ripped, but the upload failed: \(error.localizedDescription). The rip is in \(folder.path).")
+        }
+    }
+
+    /// Sends the last rip again (after an upload failed).
+    func resend() {
+        guard let f = lastRipFolder else { return }
+        Task { @MainActor in await send(folder: f, name: f.lastPathComponent) }
+    }
+
+    func loadVaultEditions() {
+        Task { @MainActor in
+            do { vaultEditions = try await vault.collection().filter { $0.owned && ($0.discs ?? 0) > 0 } }
+            catch { pairMessage = error.localizedDescription }
+        }
+    }
+
+    /// Fetches a game from the vault to burn it.
+    func fetchForBurning(_ e: VaultEdition) {
+        start(.fetch)
+        transfer = 0
+        say("Downloading \(e.title) from the vault…")
+        Task { @MainActor in
+            do {
+                let zip = try await vault.downloadBinCue(editionId: e.id) { [weak self] p in self?.transfer = p }
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("burn-\(e.id)-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                Tools.capture("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
+                try? FileManager.default.removeItem(at: zip)
+                let cue = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?
+                    .compactMap { $0 as? URL }.first { $0.pathExtension.lowercased() == "cue" }
+                transfer = nil
+                guard let cue else { return finish(false, "The download had no .cue in it") }
+                if let old = burnTemp { try? FileManager.default.removeItem(at: old) }
+                burnTemp = dir
+                cueFile = cue
+                finish(true, "\(e.title) is ready to burn.")
+            } catch {
+                transfer = nil
+                finish(false, "Couldn't fetch it: \(error.localizedDescription)")
             }
         }
     }
@@ -119,6 +336,7 @@ final class Model: ObservableObject {
         var folder: String
         var name: String
         var order: String
+        var custom: Bool? = false
     }
 
     /// Kept between launches: you may well quit the app to clean the disc.
@@ -159,7 +377,7 @@ final class Model: ObservableObject {
             self.readRedumperLog(URL(fileURLWithPath: u.folder).appendingPathComponent("\(u.name).log"))
             if ok {
                 self.unfinished = nil
-                self.finish(true, "All sectors read. Ripped: \(self.tracks.count) track\(self.tracks.count == 1 ? "" : "s") in \(u.folder)")
+                self.completeRip(folder: URL(fileURLWithPath: u.folder), name: u.name, custom: u.custom ?? false, verifiedCopy: true)
             } else {
                 let left = self.badSectorsLeft()
                 self.finish(false, "\(left.map(String.init) ?? "Some") sector\(left == 1 ? "" : "s") still couldn't be read. Clean or polish the disc and retry, or finish anyway.")
@@ -182,7 +400,7 @@ final class Model: ObservableObject {
             self.readRedumperLog(URL(fileURLWithPath: u.folder).appendingPathComponent("\(u.name).log"))
             if ok {
                 self.unfinished = nil
-                self.finish(false, "Finished with gaps: \(u.folder). Try whether it plays; the vault will show it as not verified.")
+                self.completeRip(folder: URL(fileURLWithPath: u.folder), name: u.name, custom: u.custom ?? false, verifiedCopy: false)
             } else {
                 self.finish(false, "Couldn't finish the rip. The report has the details.")
             }

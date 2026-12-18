@@ -505,6 +505,8 @@ const P = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
   pad: '<path d="M7 7h10a5 5 0 0 1 4.9 6l-.8 3.6a2.6 2.6 0 0 1-4.5 1.2L14.4 15H9.6l-2.2 2.8a2.6 2.6 0 0 1-4.5-1.2L2.1 13A5 5 0 0 1 7 7z"/><path d="M7 10v3M5.5 11.5h3"/><circle cx="16" cy="10.6" r=".7"/><circle cx="17.8" cy="12.6" r=".7"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
   tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   printer: '<path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><path d="M6 14h12v7H6z"/>',
@@ -965,7 +967,11 @@ const Views = {
 
   async settings() {
     setTitle('Settings');
-    const [s, st, bios] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats'), api('GET', 'api/console/bios').catch(() => [])]);
+    const [s, st, bios, allKeys] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/stats'), api('GET', 'api/console/bios').catch(() => []), api('GET', 'api/console/keys').catch(() => [])]);
+    S.appKeys = allKeys.filter(k => k.kind !== 'console');
+    const appRow = (k) => `<div class="dev"><div class="art">${ic(k.kind === 'phone' ? 'phone' : 'laptop')}</div>
+        <div class="tx"><b>${esc(k.name)}</b><span>${k.kind === 'phone' ? 'Phone app' : 'Mac app'} · ${k.last_used ? 'last used ' + ago(k.last_used.replace(' ', 'T') + 'Z') : 'not used yet'}</span></div>
+        <button class="ibtn" data-act="edit-app" data-id="${k.id}" title="Name, key and removal" aria-label="Manage ${esc(k.name)}">${ic('edit')}</button></div>`;
     const theme = store.get('theme', 'auto');
     const ld = (n) => s.loader[n].present ? `<span class="pill ${s.loader[n].known ? 'good' : 'warn'}">${s.loader[n].known ? 'Added' : 'Added, not the usual file'}</span>` : '<span class="pill bad">Missing</span>';
     return `<div class="set">
@@ -1008,9 +1014,12 @@ const Views = {
         <div id="verifyBox">${verifyBox(st)}</div></div>
       <div class="panel"><div class="panel-h"><h3>Backups</h3></div>
         <p>Back up the data folder with Hyper Backup, for example to your parents' NAS. Leave out <span class="mono">cache</span> and <span class="mono">tmp</span>: PSP and DuckStation files are made again on request from the masters.</p></div>
-      <div class="panel"><div class="panel-h"><h3>Phone app</h3></div>
-        <p>The Android app uses this key to read your collection.</p>
-        <div class="cmd"><code>${esc(s.apiToken)}</code><button class="ibtn" data-act="copy" data-text="${esc(s.apiToken)}" data-label="Key copied" aria-label="Copy">${ic('copy')}</button></div></div>
+      <div class="panel"><div class="panel-h"><h3>Apps</h3><button class="btn soft sm" data-act="add-console">${ic('plus')} Add app</button></div>
+        <p>The Mac app (ripping and burning) and the phone app each get their own key: open the app, and type the six-digit code it shows here under <b>Add app</b>. The phone app can only read your collection and keep the wanted list; the Mac app can only upload rips and fetch games to burn.</p>
+        ${S.appKeys.length ? S.appKeys.map(appRow).join('') : '<p class="hint" style="margin:0">No apps added yet.</p>'}
+        <details style="margin-top:14px"><summary class="hint">API token for your own scripts</summary>
+          <p class="hint">Full access to the vault, like your password. Don't put it in an app: apps get their own key above.</p>
+          <div class="cmd"><code>${esc(s.apiToken)}</code><button class="ibtn" data-act="copy" data-text="${esc(s.apiToken)}" data-label="Token copied" aria-label="Copy">${ic('copy')}</button></div></details></div>
       <div class="panel"><div class="panel-h"><h3>Server</h3></div>
         <dl class="kv" style="margin:0">
           <dt>Version</dt><dd>${esc(APP_NAME)} ${esc(s.version)}${s.build?.commit ? ` <span class="hint mono">· build ${esc(s.build.commit.slice(0, 7))}</span>` : ''}</dd>
@@ -1242,8 +1251,9 @@ function modal({ title, lead = '', fields = [], values = {}, body = '', submit =
 }
 // ---------- consoles: pairing and keys ----------
 function addConsoleModal() {
-  modal({ title: 'Add a console', lead: 'Switch the console on: its TV shows a six-digit code.', submit: 'Add',
-    fields: [{ name: 'code', label: 'Code on the TV', placeholder: '123 456', full: true }, { name: 'name', label: 'Name', placeholder: 'Living room', full: true }],
+  const onConsole = S.route?.v === 'console';
+  modal({ title: onConsole ? 'Add a console' : 'Add an app', lead: onConsole ? 'Switch the console on: its TV shows a six-digit code.' : 'Open the app: it shows a six-digit code.', submit: 'Add',
+    fields: [{ name: 'code', label: onConsole ? 'Code on the TV' : 'Code in the app', placeholder: '123 456', full: true }, { name: 'name', label: 'Name (optional)', placeholder: onConsole ? 'Living room' : 'Ian’s Pixel', full: true }],
     onSubmit: async (v) => { const r = await api('POST', 'api/console/pair', v); closeModal(); toast(`${r.name} is added. It continues by itself in a few seconds.`); render(); } });
 }
 function showKeyOnce(name, key) {
@@ -1257,7 +1267,7 @@ function makeKeyModal() {
     onSubmit: async (v) => { const r = await api('POST', 'api/console/keys', v); showKeyOnce(r.name, r.key); render(); } });
 }
 function consoleKeyModal(keyId) {
-  const k = (S.console.keys || []).find(x => x.id === keyId);
+  const k = [...(S.console?.keys || []), ...(S.appKeys || [])].find(x => x.id === keyId);
   if (!k) return;
   const used = k.last_used ? `Last used ${ago(k.last_used.replace(' ', 'T') + 'Z')}${k.last_ip ? ` from ${k.last_ip}` : ''}` : 'Not used yet';
   modal({ title: k.name, submit: 'Save', danger: 'Remove from vault',
@@ -1502,7 +1512,7 @@ document.addEventListener('click', async (e) => {
       case 'del-bios': confirmBox(`Delete ${el.dataset.name}?`, 'Consoles keep their copy until they next start.', 'Delete', async () => { await api('DELETE', 'api/console/bios/' + encodeURIComponent(el.dataset.name)); render(); }); break;
       case 'ctab': go('console', { id: el.dataset.tab }); break;
       case 'add-console': addConsoleModal(); break;
-      case 'edit-console': consoleKeyModal(id); break;
+      case 'edit-console': case 'edit-app': consoleKeyModal(id); break;
       case 'make-console-key': e.preventDefault?.(); makeKeyModal(); break;
       case 'del-device': await api('DELETE', 'api/console/devices/' + encodeURIComponent(el.dataset.name)); render(); break;
       case 'get': await getDownload(el.dataset.kind, id); break;

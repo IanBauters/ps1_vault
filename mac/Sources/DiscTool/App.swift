@@ -51,6 +51,7 @@ struct ContentView: View {
 
 struct DriveHeader: View {
     @EnvironmentObject var m: Model
+    @State private var showVault = false
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "opticaldiscdrive")
@@ -63,6 +64,10 @@ struct DriveHeader: View {
                 Text(discLine).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { showVault = true } label: {
+                Label(m.vaultLinked ? "Vault: \(m.vaultName)" : "Link to vault…", systemImage: m.vaultLinked ? "checkmark.icloud" : "icloud.slash")
+            }
+            .sheet(isPresented: $showVault) { VaultSheet().environmentObject(m) }
             if m.drive?.discType.isEmpty == false {
                 Button { m.eject() } label: { Label("Eject", systemImage: "eject") }
                     .disabled(m.running != nil)
@@ -83,13 +88,17 @@ struct RipPanel: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Name").frame(width: 70, alignment: .leading)
-                    TextField("Game name", text: $m.ripName).textFieldStyle(.roundedBorder)
+                    TextField("Automatic: named after the game", text: $m.ripName).textFieldStyle(.roundedBorder)
                 }
                 HStack {
                     Text("Save in").frame(width: 70, alignment: .leading)
                     Text(m.ripFolder.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     Spacer()
                     Button("Choose…") { m.chooseRipFolder() }
+                }
+                if m.vaultLinked {
+                    Toggle("Send to the vault when done", isOn: $m.uploadToVault)
+                    Toggle("Then remove it from this Mac, if the vault verified it", isOn: $m.removeAfterVerified).disabled(!m.uploadToVault)
                 }
                 HStack {
                     Text("Reads every sector exactly, corrects the drive's offset and keeps the music tracks.")
@@ -109,6 +118,7 @@ struct RipPanel: View {
 
 struct BurnPanel: View {
     @EnvironmentObject var m: Model
+    @State private var pickFromVault = false
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
@@ -116,8 +126,10 @@ struct BurnPanel: View {
                     Text("Game").frame(width: 70, alignment: .leading)
                     Text(m.cueFile?.lastPathComponent ?? "No .cue file chosen").lineLimit(1).truncationMode(.middle).foregroundStyle(m.cueFile == nil ? .secondary : .primary)
                     Spacer()
-                    Button("Choose…") { m.chooseCue() }
+                    if m.vaultLinked { Button("From the vault…") { m.loadVaultEditions(); pickFromVault = true } }
+                    Button("Choose file…") { m.chooseCue() }
                 }
+                .sheet(isPresented: $pickFromVault) { VaultPicker().environmentObject(m) }
                 HStack {
                     Text("Speed").frame(width: 70, alignment: .leading)
                     Picker("", selection: $m.speed) {
@@ -151,8 +163,9 @@ struct StatusPanel: View {
             if let kind = m.running {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(kind == .test ? "Testing the drive…" : kind == .rip ? "Ripping…" : kind == .burn ? (m.simulate ? "Test burning…" : "Burning…") : "Checking the burned disc…").font(.headline)
+                    Text(kind == .upload ? "Sending to the vault…" : kind == .fetch ? "Downloading from the vault…" : kind == .test ? "Testing the drive…" : kind == .rip ? "Ripping…" : kind == .burn ? (m.simulate ? "Test burning…" : "Burning…") : "Checking the burned disc…").font(.headline)
                 }
+                if let t = m.transfer { ProgressView(value: t).frame(maxWidth: 420) }
                 if !m.progress.isEmpty { Text(m.progress).font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
             } else if let o = m.outcome {
                 Label(o, systemImage: m.outcomeGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -194,6 +207,13 @@ struct StatusPanel: View {
             }
             if m.running == nil {
                 HStack {
+                    if let u = m.openInVault { Button("Open in the vault") { NSWorkspace.shared.open(u) } }
+                    if !m.outcomeGood, m.vaultLinked, m.lastRipFolder != nil, m.openInVault == nil, m.unfinished == nil {
+                        Button("Send to the vault again") { m.resend() }
+                    }
+                    if let f = m.lastRipFolder { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
+                }
+                HStack {
                     Button("Save report to Desktop") { m.saveReport() }
                     Button("Copy report") { m.copyReport() }
                 }
@@ -224,5 +244,73 @@ struct LogPanel: View {
                 proxy.scrollTo(min(m.log.count, 800) - 1, anchor: .bottom)
             }
         }
+    }
+}
+
+struct VaultSheet: View {
+    @EnvironmentObject var m: Model
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Your vault").font(.title2.bold())
+            if m.vaultLinked {
+                Label("Linked to \(m.vault.base?.host ?? "the vault") as \(m.vaultName)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Toggle("Send rips to the vault when done", isOn: $m.uploadToVault)
+                Toggle("Then remove them from this Mac, if the vault verified them", isOn: $m.removeAfterVerified).disabled(!m.uploadToVault)
+                Text("To unlink, remove this Mac in the vault under Settings → Apps, or unlink here.").font(.callout).foregroundStyle(.secondary)
+                HStack { Button("Unlink") { m.unlinkVault() }; Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+            } else if let code = m.pairCode {
+                Text("In the vault, open Settings → Apps → Add app, and type:").foregroundStyle(.secondary)
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .center).textSelection(.enabled)
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for the vault… the code changes every 10 minutes.").font(.callout).foregroundStyle(.secondary) }
+                HStack { Spacer(); Button("Cancel") { m.cancelPairing() } }
+            } else {
+                Text("Link this Mac to your vault: rips go there by themselves, and you can burn any game from it.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                TextField("Vault address, e.g. 10.0.0.105:8095", text: $m.vaultAddress).textFieldStyle(.roundedBorder)
+                if let msg = m.pairMessage { Text(msg).font(.callout).foregroundStyle(.orange) }
+                HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Link") { m.startPairing() }.keyboardShortcut(.defaultAction).disabled(m.vaultAddress.isEmpty) }
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+    }
+}
+
+struct VaultPicker: View {
+    @EnvironmentObject var m: Model
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    var list: [VaultEdition] {
+        let q = query.lowercased()
+        return m.vaultEditions.filter { q.isEmpty || $0.title.lowercased().contains(q) || ($0.serial ?? "").lowercased().contains(q) }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Burn a game from the vault").font(.title2.bold())
+            TextField("Search", text: $query).textFieldStyle(.roundedBorder)
+            List(list) { e in
+                Button {
+                    dismiss()
+                    m.fetchForBurning(e)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.title).font(.body.weight(.medium))
+                            Text([e.region, e.label, e.serial].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if e.verified == true { Text("Verified").font(.caption.weight(.semibold)).foregroundStyle(.green) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minHeight: 320)
+            if m.vaultEditions.isEmpty { Text("Loading your collection…").font(.callout).foregroundStyle(.secondary) }
+            HStack { Spacer(); Button("Cancel") { dismiss() } }
+        }
+        .padding(20)
+        .frame(width: 520, height: 520)
     }
 }

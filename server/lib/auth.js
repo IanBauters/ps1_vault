@@ -65,21 +65,43 @@ function rotateApiToken() {
   return store.setting('api_token', crypto.randomBytes(24).toString('base64url'));
 }
 
-// What a console's own key may do: play, saves, BIOS, covers and its updates. Nothing else.
-const DEVICE_ROUTES = [
-  ['POST', /^\/api\/console\/heartbeat$/],
-  ['POST', /^\/api\/console\/scan$/],
-  ['GET', /^\/api\/console\/editions\/\d+$/],
-  ['GET', /^\/api\/console\/chd\/\d+$/],
-  ['GET', /^\/api\/console\/sbi\/\d+$/],
-  ['POST', /^\/api\/console\/sessions(\/\d+)?$/],
-  ['GET', /^\/api\/console\/saves\/\d+\/\d+(\/[a-z]+)?$/],
-  ['PUT', /^\/api\/console\/saves\/\d+\/\d+\/[a-z]+$/],
-  ['GET', /^\/api\/console\/bios(\/[^/]+)?$/],
-  ['GET', /^\/api\/console\/player\.(tgz|sig)$/],
-  ['GET', /^\/media\/scans\/\d+\/[^/]+$/],
-];
-const deviceRoute = (req) => DEVICE_ROUTES.some(([m, re]) => (req.method === m || (m === 'GET' && req.method === 'HEAD')) && re.test(req.path));
+// What each kind of key may do. A console: play, saves, BIOS, covers and its updates.
+// The Mac app: upload rips, follow their import, name them, fetch a game to burn.
+// The phone app: read the collection and its covers, and keep the wanted list.
+const SCANS = ['GET', /^\/media\/scans\/\d+\/[^/]+$/];
+const ROUTES = {
+  console: [
+    ['POST', /^\/api\/console\/heartbeat$/],
+    ['POST', /^\/api\/console\/scan$/],
+    ['GET', /^\/api\/console\/editions\/\d+$/],
+    ['GET', /^\/api\/console\/chd\/\d+$/],
+    ['GET', /^\/api\/console\/sbi\/\d+$/],
+    ['POST', /^\/api\/console\/sessions(\/\d+)?$/],
+    ['GET', /^\/api\/console\/saves\/\d+\/\d+(\/[a-z]+)?$/],
+    ['PUT', /^\/api\/console\/saves\/\d+\/\d+\/[a-z]+$/],
+    ['GET', /^\/api\/console\/bios(\/[^/]+)?$/],
+    ['GET', /^\/api\/console\/player\.(tgz|sig)$/],
+    SCANS,
+  ],
+  mac: [
+    ['GET', /^\/api\/app\/hello$/],
+    ['POST', /^\/api\/upload$/],
+    ['GET', /^\/api\/jobs\/\d+$/],
+    ['GET', /^\/api\/ripper\/serial\/[\w.-]+$/],
+    ['GET', /^\/api\/collection$/],
+    ['GET', /^\/download\/edition\/\d+\/bincue$/],
+    SCANS,
+  ],
+  phone: [
+    ['GET', /^\/api\/app\/hello$/],
+    ['GET', /^\/api\/collection$/],
+    ['GET', /^\/api\/phone\/search$/],
+    ['POST', /^\/api\/phone\/wanted$/],
+    ['DELETE', /^\/api\/phone\/wanted\/\d+$/],
+    SCANS,
+  ],
+};
+const deviceRoute = (req, kind = 'console') => (ROUTES[kind] || []).some(([m, re]) => (req.method === m || (m === 'GET' && req.method === 'HEAD')) && re.test(req.path));
 
 // ---------- wrong passwords: a growing pause per address ----------
 const fails = new Map();
@@ -121,8 +143,8 @@ function middleware(req, res, next) {
   const bearer = bearerOf(req);
   if (keys.isDeviceKey(bearer)) {
     const dev = keys.check(bearer, req.ip);
-    if (!dev) return res.status(401).json({ error: 'This console was removed from the vault', code: 'revoked' });
-    if (!deviceRoute(req)) return res.status(403).json({ error: 'A console key can’t do that' });
+    if (!dev) return res.status(401).json({ error: 'This device was removed from the vault', code: 'revoked' });
+    if (!deviceRoute(req, dev.kind)) return res.status(403).json({ error: dev.kind === 'console' ? 'A console key can’t do that' : 'This app’s key can’t do that' });
     req.device = dev;
     return next();
   }
