@@ -11,7 +11,7 @@ struct DiscToolApp: App {
     }
     var body: some Scene {
         WindowGroup("PS1 Disc Tool") {
-            ContentView().environmentObject(model).frame(minWidth: 720, minHeight: 560)
+            ContentView().environmentObject(model).frame(minWidth: 720, minHeight: 480)
         }
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing: .newItem) {} }
@@ -27,25 +27,43 @@ struct ContentView: View {
     @EnvironmentObject var m: Model
     @State private var mode: Mode = .rip
 
+    @State private var showLog = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            DriveHeader()
-            Picker("", selection: $mode) {
-                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 220)
-            .disabled(m.running != nil)
+        VStack(alignment: .leading, spacing: 0) {
+            // The drive, Vault and Eject always stay in view.
+            DriveHeader().padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
+            Divider()
+            // Everything else scrolls as one page, so nothing is ever cut off.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Picker("", selection: $mode) {
+                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 220)
+                    .disabled(m.running != nil)
 
-            Group {
-                if mode == .rip { RipPanel() } else { BurnPanel() }
-            }
+                    Group {
+                        if mode == .rip { RipPanel() } else { BurnPanel() }
+                    }
 
-            if m.running != nil || m.outcome != nil || m.unfinished != nil { StatusPanel().fixedSize(horizontal: false, vertical: true) }
-            LogPanel().frame(minHeight: 90)
+                    if m.running != nil || m.outcome != nil || m.unfinished != nil { StatusPanel() }
+
+                    DisclosureGroup(isExpanded: $showLog) {
+                        LogPanel().frame(height: 260).padding(.top, 6)
+                    } label: {
+                        Text(showLog ? "Hide log" : "Show log").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .padding(20)
+        // A problem opens the log by itself.
+        .onChange(of: m.outcome) { _ in if m.outcome != nil && !m.outcomeGood { showLog = true } }
+        .onChange(of: m.unfinished != nil) { has in if has { showLog = true } }
     }
 }
 

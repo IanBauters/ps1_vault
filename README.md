@@ -6,6 +6,8 @@ A self-hosted vault for your PS1 discs. Keep a perfect copy of every disc, its s
 - **PSP**: an `EBOOT.PBP`, made on request (multi-disc games become one file)
 - **DuckStation**: a CHD, made on request (multi-disc games get an `.m3u`)
 
+Full documentation, in ASD-STE100 Simplified Technical English: [docs](docs/README.md).
+
 Rips are checked against the Redump list, so you know each copy is bit-perfect. Game info, covers and screenshots are looked up by serial on [PlayStation DataCenter](https://psxdatacenter.com), so even an unverified rip gets its proper name.
 
 *"PS1 Vault" is a working name. Change it any time with the `APP_NAME` setting.*
