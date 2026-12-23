@@ -19,8 +19,11 @@ One folder or one zip file contains one edition of a game. The vault accepts the
 - `.cue` and `.bin` files (one or more tracks, one or more BIN files)
 - `.chd` files
 - `.sbi` files
-- Scans, with names that start with `front`, `cover`, `back`, `spine`, `cd`, `disc`, `bottom`, `inlay` or `booklet`
+- Scans from a flatbed scanner, with any name (refer to 3.6)
+- Other images, with names that start with `front`, `cover`, `back`, `spine`, `cd`, `disc`, `bottom`, `inlay` or `booklet`
 - A booklet PDF, or booklet pages in a folder with the name `booklet`
+
+When the names of the scans contain a serial, for example `SLES03191-0001.png`, the vault puts the scans in the edition with that serial. If the vault has no edition with that serial, it makes one from the Redump list.
 
 For a game with more than one disc, put `(Disc 1)`, `(Disc 2)` and so on in the names of the CUE files.
 
@@ -79,11 +82,70 @@ After each import, the vault looks up the serial on psxdatacenter.com. It adds t
 
 ## 3.6 Scans and booklets
 
-1. Open the game.
-2. Upload the scans of the front, the back, the spine, the disc and the inlay.
-3. Upload the booklet as a PDF or as images.
+### 3.6.1 Scan settings
 
-The vault crops scans with a plain background. It cuts out disc prints as a circle. It keeps the original file of each scan.
+Use these settings on the flatbed scanner (for example the Epson Perfection V39):
+
+- Resolution: 600 dpi
+- Colour: 24-bit colour
+- File type: PNG or TIFF
+- Image corrections: off (no automatic colour, no unsharp mask, no descreening)
+- Put one item on the glass for each scan. Keep the item approximately 1 cm from the edges of the glass.
+- Remove the staples from the booklet. Scan each side of each sheet.
+- Use the serial and a sequence number as file name, for example `SLES03191-0001.png`.
+
+### 3.6.2 Upload scans
+
+1. Open the game, or open **Add games**.
+2. Drag the scans, or the folder with the scans, on to the page.
+
+The vault does these steps for each flatbed scan:
+
+1. It finds the item on the glass. It ignores dust, hairs and the line at the edge of the glass. Only shapes that are larger than 2 cm by 1 cm count.
+2. It measures the item and identifies it:
+
+   | Shape and size | Identification |
+   |---|---|
+   | Square, approximately 12 × 12 cm | Front |
+   | Rectangle, approximately 16.5 × 12.4 cm | Back |
+   | Rectangle, approximately 24 × 12 cm | Booklet sheet |
+   | Circle, approximately 12 cm, with print | Disc |
+   | Circle, approximately 12 cm, dark | Disc bottom |
+
+3. It straightens the item and crops it.
+4. It turns the item upright. It uses text recognition to find the correct direction.
+5. For a disc, it finds the PlayStation logo block and makes the print level. If the disc has no logo block, it finds the angle where the most text is readable.
+6. For booklet sheets, it cuts each sheet into two pages. It reads the page numbers and puts the pages in sequence. On a sheet side, the left page has an even number, and the sum of the two numbers is the number of pages plus 1. If a page number is not readable, the vault uses the sequence of the scans.
+7. If there is no front scan, the first page of the booklet becomes the front.
+8. Pages without colour become grey in the booklet PDF. The original scans keep their colour.
+
+The vault does not change the colours of a scan. The vault keeps the original file of each scan.
+
+NOTE: The processing takes approximately 10 seconds for each scan. A booklet of 16 sheets takes approximately 3 minutes. The job shows the progress.
+
+### 3.6.3 Examine the scans
+
+When the vault is not sure about a scan, **N to check** shows next to **Scans** on the game page.
+
+1. Click **Check** or **N to check**.
+2. For each scan, do one of these steps:
+   - To turn a scan, click the left or right turn button.
+   - To move a booklet page, click the left or right arrow.
+   - To change the angle of a disc, move the slider. The buttons turn the disc by 1°.
+   - If the scan is correct, click the tick.
+3. Close the check screen.
+
+The vault makes the scan again from the original after each change. After a change to the booklet, the vault makes the booklet PDF again.
+
+### 3.6.4 Reader text of the booklet
+
+The Android app can show a text version of the booklet in ASD-STE100. You write or get this text as a Markdown file. Start each page with a heading line such as `## Page 3: Contents`.
+
+1. Open the game.
+2. In the **Booklet** panel, click **Add text**.
+3. Select the `.md` file.
+
+The vault keeps this text only in its database. The text is not in the source code of the vault.
 
 ## 3.7 Barcodes
 
@@ -109,7 +171,7 @@ To change the barcodes manually:
 1. Open the game.
 2. In the **Condition** panel, select a condition for **Disc**, **Case** and **Booklet**.
 
-The scale is **Mint**, **Very good**, **Good**, **Fair** and **Poor**.
+The scale is **Mint**, **Very good**, **Good**, **Fair**, **Poor** and **Missing**.
 
 | Condition | Description |
 |---|---|
@@ -118,6 +180,7 @@ The scale is **Mint**, **Very good**, **Good**, **Fair** and **Poor**.
 | **Good** | Light scratches or wear. No damage. |
 | **Fair** | Damage that does not stop the use. Examples are a crack in the lid, a crease in the booklet or unreadable sectors. |
 | **Poor** | Damage that stops correct use or that will get worse. |
+| **Missing** | You do not have this part. For example, the booklet is not in the case. |
 
 NOTE: Write the cause of a **Fair** or **Poor** condition in the notes of the game.
 

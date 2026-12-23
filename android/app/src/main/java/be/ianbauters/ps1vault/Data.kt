@@ -41,6 +41,33 @@ data class Edition(
     val verified: Boolean = false,
     val cover: String? = null,
     val barcodes: List<String> = emptyList(),
+    val booklet_pages: Int = 0,
+    val manual_updated: String? = null,
+)
+
+/** True when the edition has a booklet to read on the phone: scanned pages, reader text, or both. */
+val Edition.hasManual get() = booklet_pages > 0 || manual_updated != null
+
+@Serializable
+data class ManualPage(
+    val page: Int,
+    val image: String? = null,
+    val thumb: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val title: String = "",
+    val text: String = "",
+)
+
+@Serializable
+data class Manual(
+    val editionId: Int,
+    val title: String = "",
+    val serial: String? = null,
+    val intro: String = "",
+    val hasText: Boolean = false,
+    val updated: String? = null,
+    val pages: List<ManualPage> = emptyList(),
 )
 
 @Serializable
@@ -136,6 +163,8 @@ class Api(private val prefs: Prefs) {
     suspend fun unwant(editionId: Int) { call("DELETE", "/api/phone/wanted/$editionId") }
 
     /** "I have this": teaches the vault this case's barcode. */
+    suspend fun manual(editionId: Int): Manual = json.decodeFromString(call("GET", "/api/phone/manual/$editionId"))
+
     suspend fun addBarcode(editionId: Int, code: String) { call("POST", "/api/phone/barcode", "{\"editionId\":$editionId,\"barcode\":${quote(code)}}") }
 
     private fun quote(s: String) = json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(s))
@@ -148,6 +177,14 @@ class Store(context: Context) {
     fun load(): Collection = runCatching { json.decodeFromString<Collection>(file.readText()) }.getOrDefault(Collection())
     fun save(c: Collection) = runCatching { file.writeText(json.encodeToString(Collection.serializer(), c)) }
     fun clear() = file.delete()
+}
+
+/** Booklets kept on the phone, so they open without the vault. */
+class ManualStore(context: Context) {
+    private val dir = File(context.filesDir, "manuals").apply { mkdirs() }
+    fun load(id: Int): Manual? = runCatching { json.decodeFromString<Manual>(File(dir, "$id.json").readText()) }.getOrNull()
+    fun save(m: Manual) = runCatching { File(dir, "${m.editionId}.json").writeText(json.encodeToString(Manual.serializer(), m)) }
+    fun clear() = dir.listFiles()?.forEach { it.delete() }
 }
 
 /** One game with its editions, the way the library shows it. */

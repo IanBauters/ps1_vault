@@ -30,7 +30,9 @@
 | `redump.js`, `redumpdisc.js` | Reads the Redump list. Gets barcodes from the Redump disc pages. |
 | `psxdc.js` | Gets game data from PlayStation DataCenter. |
 | `covers.js` | Gets covers from the web for games without a front cover. |
-| `scans.js`, `scancode.js` | Stores and crops scans. Reads barcodes on scans. |
+| `scans.js`, `scancode.js` | Stores scans and makes them again from the original. Reads barcodes on scans. Makes the booklet PDF. |
+| `scanproc.js` | Processes flatbed scans: finds, measures and identifies the item, straightens and crops it, turns it upright, levels discs by the PlayStation logo block, cuts booklet sheets into pages and puts them in sequence. Uses OpenCV (WebAssembly) and Tesseract. |
+| `manuals.js` | Keeps the reader text (ASD-STE100) of each edition and splits it into pages. |
 | `barcodes.js` | Keeps the barcodes of each edition and their source. |
 | `sbi.js` | Gets and adds SBI files for LibCrypt discs. |
 | `console.js`, `printables.js` | The disc console: players, tags, saves, labels and the mini disc model. |
@@ -49,7 +51,9 @@ The console software (`player/lib`) has the module `introdisc.js`. It makes the 
 5. Open a terminal in the folder `player`.
 6. Type `npm test`.
 
-NOTE: The tests of the vault need `chdman`, `7z`, `pdftoppm`, `pdfimages` and Ghostscript.
+NOTE: The tests of the vault need `chdman`, `7z`, `pdftoppm`, `pdfimages`, Ghostscript and Tesseract (with the languages `eng` and `nld`).
+
+To test the scan processing with a real scan set, set `SCANSET_DIR` to a folder with the scans, for example `SCANSET_DIR="/scans/SLES 03191" npm test`. Without `SCANSET_DIR`, the vault skips this test. Do not add real scans to the repository.
 
 ## 9.4 Builds
 

@@ -442,6 +442,21 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .viewer .stage.single img { max-width: 100%; }
 .viewer .nav-btn { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; }
 .viewer .nav-btn.prev { left: 12px; } .viewer .nav-btn.next { right: 12px; }
+.checker .cgrid { flex: 1; overflow: auto; padding: 0 18px 28px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; align-content: start; }
+.checker .ctile { background: rgba(255,255,255,.07); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; position: relative; }
+.checker .ctile.busy { opacity: .45; pointer-events: none; }
+.checker .ctile .im { aspect-ratio: 1; display: grid; place-items: center; background: rgba(0,0,0,.25); border-radius: 6px; overflow: hidden; }
+.checker .ctile .im img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.checker .ctile .t { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.checker .ctile .t b { flex: 1; font-weight: 600; }
+.checker .ctile .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.checker .ctile .row button { flex: 1; min-width: 34px; height: 32px; border: 0; border-radius: 7px; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.checker .ctile .row button:disabled { opacity: .3; cursor: default; }
+.checker .ctile .row button svg { width: 16px; height: 16px; }
+.checker .ctile .flip svg { transform: scaleX(-1); }
+.checker .ctile input[type=range] { width: 100%; }
+.checker .ctile .warnmark { position: absolute; top: 16px; left: 16px; background: #e0a43b; color: #1a1300; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
+.checker .chint { padding: 0 18px 12px; font-size: 13px; opacity: .75; }
 @media (max-width: 860px) { .viewer .stage { padding: 0 8px 70px; } .viewer .stage img { max-width: 100%; } .viewer .nav-btn { top: auto; bottom: 16px; transform: none; } .cond .f { grid-template-columns: 1fr 130px; } }
 
 /* disc console */
@@ -541,7 +556,7 @@ const ic = (n, cls = 'i') => n === 'duck' ? `<svg class="${cls} fill" viewBox="0
 const APP_NAME = document.title;
 const FRANCHISES = [{ id: 'Disney', icon: 'castle', hue: 220 }, { id: 'Pixar', icon: 'lamp', hue: 35 }, { id: 'Star Wars', icon: 'saber', hue: 0 }];
 const REGIONS = ['PAL', 'NTSC-U', 'NTSC-J'];
-const CONDITIONS = ['', 'Mint', 'Very good', 'Good', 'Fair', 'Poor'];
+const CONDITIONS = ['', 'Mint', 'Very good', 'Good', 'Fair', 'Poor', 'Missing'];
 const KIND_LABEL = { front: 'Front', back: 'Back', spine: 'Spine', disc: 'Disc print', disc_bottom: 'Disc bottom', inlay: 'Inlay', booklet_page: 'Booklet page', screenshot: 'Screenshot', other: 'Other' };
 const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'other'];
 const frOf = (id) => FRANCHISES.find(f => f.id === id) || FRANCHISES[0];
@@ -902,7 +917,7 @@ const Views = {
           <div class="panel-h"><h3>Upload</h3></div>
           <div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop zips, folders or files here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
             <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
-          <div class="tip">${ic('info')}<span>One folder or zip becomes one edition. Inside: <b>.cue/.bin</b> or <b>.chd</b> rips with their <b>.sbi</b>, and scans named <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b> (a PDF or numbered pages). Multi-disc games: <b>(Disc 1)</b>, <b>(Disc 2)</b> in the cue names.</span></div>
+          <div class="tip">${ic('info')}<span>One folder or zip becomes one edition. Inside: <b>.cue/.bin</b> or <b>.chd</b> rips with their <b>.sbi</b>, and scans. Flatbed scans are recognised by shape and size (front, back, booklet sheet, disc, disc bottom), straightened and cropped; a serial in the file names (<b>SLES03191-0001.png</b>) picks the edition. Booklet sheets are split into pages and put in order by their page numbers. Multi-disc games: <b>(Disc 1)</b>, <b>(Disc 2)</b> in the cue names.</span></div>
         </div>
       </section>
       <aside>
@@ -1179,7 +1194,7 @@ function editionCard(e, g) {
       ${e.discs.map(d => `<div class="sub-h"><span>${e.discs.length > 1 ? `Disc ${d.no} · ` : ''}${esc(d.redumpName || 'Not in the Redump list')}</span><button class="hash" data-act="copy" data-text="${d.tracks[0]?.sha1 || ''}" title="Copy SHA-1 of track 1">sha1 ${(d.tracks[0]?.sha1 || '').slice(0, 10)}…</button></div>`).join('')}`
       : e.owned ? `<div class="empty-files" data-act="upload" data-id="${e.id}" style="cursor:pointer">${ic('upload')} Upload the rip (BIN/CUE or CHD), scans or booklet for this edition</div>
         ${others.length ? `<div class="incl"><span class="hint">Same disc as</span>${others.map(o => `<button class="pill grey" style="border:0;cursor:pointer" data-act="share" data-id="${e.id}" data-from="${o.id}">${esc(edName(o))}</button>`).join('')}</div>` : ''}` : ''}
-    ${covers.length || pages.length ? `<div class="sub-h"><span>Scans</span>${pages.length ? `<button class="link" data-act="booklet" data-id="${e.id}">${ic('book', 'i" style="width:15px;height:15px;vertical-align:-3px')} Booklet · ${pages.length} pages</button>` : ''}</div>
+    ${covers.length || pages.length ? `<div class="sub-h"><span>Scans</span>${e.scans.some(x => x.proc) ? `<button class="link" data-act="check-scans" data-id="${e.id}">${toCheck(e) ? `${toCheck(e)} to check` : 'Check'}</button>` : ''}${pages.length ? `<button class="link" data-act="booklet" data-id="${e.id}">${ic('book', 'i" style="width:15px;height:15px;vertical-align:-3px')} Booklet · ${pages.length} pages</button>` : ''}</div>
       <div class="thumbs">${covers.map(s => `<button class="thumb ${s.kind === 'disc' ? 'disc' : ''}" data-act="view-scan" data-id="${s.id}" data-ed="${e.id}" title="${esc(KIND_LABEL[s.kind])}"><img src="${esc(s.thumb)}" alt="" loading="lazy"><span class="lbl">${esc(KIND_LABEL[s.kind])}</span>${srcBadge(s)}</button>`).join('')}
         ${pages.length ? `<button class="thumb" data-act="booklet" data-id="${e.id}"><img src="${esc(pages[0].thumb)}" alt="" loading="lazy"><span class="lbl">Booklet</span></button>` : ''}</div>` : ''}
   </article>`;
@@ -1194,9 +1209,12 @@ function sidePanels(g) {
   const tabs = g.editions.length > 1 ? `<div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${g.editions.map(x => `<button class="${x.id === e.id ? 'on' : ''}" data-act="side-ed" data-id="${x.id}">${esc(edName(x))}</button>`).join('')}</div>` : '';
   return `
     <div class="panel upd-panel avail" data-uploads ${S.uploads.length ? '' : 'hidden'}><div class="panel-h"><h3>Uploading</h3></div><div class="ulist">${uploadsHTML()}</div></div>
-    ${pages.length ? `<div class="panel"><div class="panel-h"><h3>Booklet</h3><span class="pill grey num">${pages.length} pages</span></div>
-      <div class="thumbs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px">${pages.slice(0, 3).map((pg, n) => `<button class="thumb" data-act="booklet" data-id="${e.id}" data-page="${n}"><img src="${esc(pg.thumb)}" alt="" loading="lazy"></button>`).join('')}</div>
-      <button class="btn soft sm" data-act="booklet" data-id="${e.id}">${ic('book')} Read</button>${e.booklet ? `<a class="btn ghost sm" href="${esc(e.booklet)}" download>${ic('doc')} PDF/A</a>` : ''}</div>` : ''}
+    ${pages.length || e.manual ? `<div class="panel"><div class="panel-h"><h3>Booklet</h3>${pages.length ? `<span class="pill grey num">${pages.length} pages</span>` : ''}</div>
+      ${pages.length ? `<div class="thumbs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px">${pages.slice(0, 3).map((pg, n) => `<button class="thumb" data-act="booklet" data-id="${e.id}" data-page="${n}"><img src="${esc(pg.thumb)}" alt="" loading="lazy"></button>`).join('')}</div>
+      <button class="btn soft sm" data-act="booklet" data-id="${e.id}">${ic('book')} Read</button>${e.booklet ? `<a class="btn ghost sm" href="${esc(e.booklet)}" download>${ic('doc')} PDF/A</a>` : ''}` : ''}
+      <div class="sub-h" style="margin-top:14px"><span>Reader text (ASD-STE100)</span></div>
+      <p class="hint" style="margin:0 0 10px">${e.manual ? `${e.manual.pages} pages of text · the phone app shows it in reader mode.` : 'Text for reader mode in the phone app: a .md file with one “## Page N: title” section per booklet page.'}</p>
+      <button class="btn ghost sm" data-act="manual-upload" data-id="${e.id}">${ic('upload')} ${e.manual ? 'Replace' : 'Add'} text</button>${e.manual ? `<button class="btn ghost sm" data-act="manual-del" data-id="${e.id}">${ic('trash')} Remove</button>` : ''}</div>` : ''}
     <div class="panel"><div class="panel-h"><h3>Disc check</h3></div>
       ${tabs}
       ${e.discs.length ? e.discs.map(d => `<div class="compat"><div><b>${e.discs.length > 1 ? `Disc ${d.no}` : esc(d.serial || 'Disc')}</b><span>${esc(d.redumpName || 'Not found in the Redump list')}</span></div>${discBadge(d)}</div>
@@ -1487,11 +1505,11 @@ function uploadModal(editionId) {
   let picked = [];
   modal({
     title: `Upload to ${edName(e)}`,
-    lead: 'Rips are checked against Redump on the way in. Scans are sorted by file name, cropped and the disc print is cut out as a circle.',
+    lead: 'Rips are checked against Redump on the way in. Scans are recognised, straightened and cropped, the disc print is levelled by its PlayStation logo and cut out as a circle.',
     body: `<div class="drop" id="drop" tabindex="0">${ic('upload')}<b>Drop files or a whole folder here</b><span>or <button type="button" class="link" id="pickFiles" style="font-size:inherit">choose files</button> · <button type="button" class="link" id="pickFolder" style="font-size:inherit">choose a folder</button></span>
         <input type="file" id="fileIn" multiple hidden><input type="file" id="dirIn" webkitdirectory multiple hidden></div>
       <div class="picked" id="picked"></div>
-      <div class="tip">${ic('info')}<span>Name scans <b>front</b>, <b>back</b>, <b>cd</b>, <b>spine</b>, <b>bottom</b> or <b>booklet</b>. A booklet can be a PDF or numbered page scans. Rough scans with a plain background are cropped automatically.</span></div>`,
+      <div class="tip">${ic('info')}<span>Flatbed scans are recognised by shape and size, straightened, cropped and turned upright. Booklet sheets without staples are split into pages and put in order. Afterwards, <b>Check</b> next to the scans lets you correct anything. Names such as <b>front</b> or <b>booklet</b> still work for other images.</span></div>`,
     submit: 'Upload',
     onSubmit: async () => {
       if (!picked.length) throw new Error('Choose at least one file');
@@ -1544,6 +1562,77 @@ function viewer(items, start, opts = {}) {
   if (spread && i > 0 && i % 2 === 0) i--;
   draw();
 }
+const toCheck = (e) => e.scans.filter(x => x.proc && !x.proc.sure && !x.proc.checked).length;
+
+/* check screen: turn scans, level the disc print, put booklet pages in order */
+function checker(edId) {
+  const v = document.createElement('div');
+  v.className = 'viewer checker'; v.id = 'viewer';
+  document.body.appendChild(v);
+  const ed = () => S.game.editions.find(x => x.id === edId);
+  const busy = new Set();
+  const tile = (s, i, pages) => {
+    const disc = s.kind === 'disc' || s.kind === 'disc_bottom';
+    const flag = s.proc && !s.proc.sure && !s.proc.checked ? '<span class="warnmark">Check</span>' : '';
+    const label = s.kind === 'booklet_page' ? `Page ${s.page ?? i + 1}` : KIND_LABEL[s.kind];
+    const how = s.proc ? (disc && s.kind === 'disc' ? (s.proc.method === 'logo' ? 'levelled by the logo' : s.proc.method === 'text' ? 'levelled by the text' : 'not levelled') : s.proc.grey ? 'grey' : s.proc.fromBooklet ? 'from booklet' : '') : '';
+    return `<div class="ctile ${busy.has(s.id) ? 'busy' : ''}" data-sid="${s.id}">${flag}
+      <div class="im"><img src="${esc(s.thumb)}" alt=""></div>
+      <div class="t"><b>${esc(label)}</b><span class="hint">${esc(how)}</span></div>
+      ${disc && s.kind === 'disc' ? `<input type="range" min="-180" max="180" step="0.5" value="${s.proc?.discAngle ?? 0}" data-cact="angle" aria-label="Angle">
+        <div class="row"><button class="flip" data-cact="turn" data-v="-1" title="1° left">${ic('refresh')}</button><button data-cact="turn" data-v="1" title="1° right">${ic('refresh')}</button><button data-cact="ok" title="This is right">${ic('check')}</button></div>`
+        : disc ? '' : `<div class="row"><button class="flip" data-cact="turn" data-v="-90" title="Turn left">${ic('refresh')}</button><button data-cact="turn" data-v="90" title="Turn right">${ic('refresh')}</button>
+        ${s.kind === 'booklet_page' ? `<button data-cact="move" data-v="-1" title="Earlier" ${i === 0 ? 'disabled' : ''}>${ic('back')}</button><button data-cact="move" data-v="1" title="Later" ${i === pages.length - 1 ? 'disabled' : ''}>${ic('next')}</button>` : ''}
+        <button data-cact="ok" title="This is right">${ic('check')}</button></div>`}
+    </div>`;
+  };
+  const draw = () => {
+    const e = ed();
+    const covers = e.scans.filter(x => x.proc && x.kind !== 'booklet_page');
+    const pages = e.scans.filter(x => x.kind === 'booklet_page');
+    v.innerHTML = `<div class="vbar"><b>Check scans · ${esc(edName(e))}</b><button class="btn ghost sm" data-cact="close" aria-label="Close">${ic('x')}</button></div>
+      <div class="chint">Turn what lies wrong, move pages that are out of order, and set the disc's angle with the slider. A tick marks a scan as checked. Originals never change.</div>
+      <div class="cgrid">${covers.map((x, i) => tile(x, i, pages)).join('')}${pages.map((x, i) => tile(x, i, pages)).join('')}</div>`;
+  };
+  const refresh = async () => { const g = await api('GET', 'api/games/' + S.game.id); S.game = g; draw(); };
+  const work = async (sid, fn) => { busy.add(sid); draw(); try { await fn(); } catch (err) { toast(err.message || 'That did not work'); } busy.delete(sid); await refresh(); };
+  v.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-cact]'); if (!b) return;
+    const a = b.dataset.cact;
+    if (a === 'close') { v.remove(); render(); return; }
+    const sid = Number(b.closest('[data-sid]')?.dataset.sid);
+    const s = ed().scans.find(x => x.id === sid); if (!s) return;
+    if (a === 'turn') {
+      if (s.kind === 'disc') await work(sid, () => api('POST', `api/scans/${sid}/turn`, { discAngle: (s.proc?.discAngle || 0) + Number(b.dataset.v) }));
+      else await work(sid, () => api('POST', `api/scans/${sid}/turn`, { turn: Number(b.dataset.v) }));
+    } else if (a === 'ok') await work(sid, () => api('POST', `api/scans/${sid}/turn`, s.kind === 'disc' ? { discAngle: s.proc?.discAngle || 0 } : { turn: 0 }));
+    else if (a === 'move') {
+      const pages = ed().scans.filter(x => x.kind === 'booklet_page');
+      const i = pages.findIndex(x => x.id === sid); const j = i + Number(b.dataset.v);
+      if (j < 0 || j >= pages.length) return;
+      [pages[i], pages[j]] = [pages[j], pages[i]];
+      await work(sid, () => api('POST', `api/editions/${edId}/booklet/order`, { ids: pages.map(x => x.id) }));
+    }
+  });
+  v.addEventListener('change', async (ev) => {
+    if (ev.target.dataset.cact !== 'angle') return;
+    const sid = Number(ev.target.closest('[data-sid]').dataset.sid);
+    await work(sid, () => api('POST', `api/scans/${sid}/turn`, { discAngle: Number(ev.target.value) }));
+  });
+  draw();
+}
+
+function manualUpload(edId) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.md,.markdown,.txt,text/markdown,text/plain';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try { const r = await api('PUT', `api/editions/${edId}/manual`, { text: await f.text() }); toast(`Reader text saved · ${r.pages} pages`); render(); }
+    catch (err) { toast(err.message || 'That file did not work'); }
+  };
+  inp.click();
+}
+
 function scanModal(s) {
   modal({
     title: 'Scan', lead: s.dpi ? `${s.width} × ${s.height} px · ${s.dpi} dpi` : '',
@@ -1646,6 +1735,9 @@ document.addEventListener('click', async (e) => {
       case 'unlink': confirmBox('Unlink this disc?', 'It is removed from this edition only. The rip itself stays in the vault.', 'Unlink', async () => { await api('DELETE', `api/editions/${id}/discs/${el.dataset.no}`); render(); }); break;
       case 'side-ed': S.edition[S.game.id] = id; $('aside').innerHTML = sidePanels(S.game); break;
       case 'view-scan': { const ed = S.game.editions.find(x => x.id === Number(el.dataset.ed)); const list = coverScans(ed); viewer(list, list.findIndex(s => s.id === id), { single: true, edit: true }); break; }
+      case 'check-scans': checker(id); break;
+      case 'manual-upload': manualUpload(id); break;
+      case 'manual-del': confirmBox('Remove the reader text?', 'The phone app then shows only the booklet scans.', 'Remove', async () => { await api('DELETE', `api/editions/${id}/manual`); toast('Reader text removed'); render(); }); break;
       case 'booklet': { const ed = S.game.editions.find(x => x.id === id); viewer(ed.scans.filter(s => s.kind === 'booklet_page'), Number(el.dataset.page || 0)); break; }
       case 'import-all': case 'import-one': {
         const r = await api('POST', 'api/inbox/import', act === 'import-one' ? { names: [el.dataset.name] } : {});

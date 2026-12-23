@@ -9,7 +9,7 @@ LABEL org.opencontainers.image.source="https://github.com/IanBauters/ps1_vault" 
       org.opencontainers.image.description="Self-hosted vault for PS1 discs: rips, scans and PSP/DuckStation downloads" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
- && apt-get install -y --no-install-recommends mame-tools p7zip-full poppler-utils ghostscript fonts-dejavu-core fontconfig ca-certificates tini \
+ && apt-get install -y --no-install-recommends mame-tools p7zip-full poppler-utils ghostscript fonts-dejavu-core fontconfig ca-certificates tini tesseract-ocr tesseract-ocr-eng tesseract-ocr-nld \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app

@@ -8,8 +8,9 @@ const config = require('./config');
 const store = require('./db');
 const discs = require('./discs');
 const scans = require('./scans');
+const scanproc = require('./scanproc');
 
-const { parseName, displayTitle } = require('./redump');
+const { parseName, displayTitle, regionLabel } = require('./redump');
 
 const run = promisify(execFile);
 const ARCHIVES = ['.zip', '.7z', '.rar'];
@@ -78,6 +79,23 @@ function createEdition(gameId, info) {
     gameId, label, info.region || null, (info.languages || []).join(', ') || null, info.serial || null
   );
   return Number(lastInsertRowid);
+}
+
+/** The edition for a serial: an existing one (owned first), or a new one made from the Redump entry with that serial. */
+function editionForSerial(serial) {
+  const key = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const want = key(serial);
+  const eds = store.all('SELECT id, serial, owned FROM editions').filter((e) => key(e.serial) === want);
+  if (eds.length) return (eds.find((e) => e.owned) || eds[0]).id;
+  const rd = store.all('SELECT DISTINCT game, serial FROM redump').find((r) => String(r.serial || '').split(',').some((x) => key(x) === want));
+  if (!rd) return null;
+  const info = parseName(rd.game);
+  return createEdition(findOrCreateGame(displayTitle(info.title)), { ...info, region: regionLabel(info.regions), serial });
+}
+
+/** A scan straight from a flatbed: a high resolution, and the item fills only part of the glass. */
+function fromFlatbed(det) {
+  return det && det.dpi >= 200 && (det.rect.w * det.rect.h) / (det.width * det.height) < 0.85;
 }
 
 async function extractArchive(file, ctx) {
@@ -201,6 +219,11 @@ async function importSource(src, ctx = { progress() {}, log() {} }, opts = {}) {
     // Scans.
     const images = files.filter((f) => scans.isImage(f));
     const pdfs = files.filter((f) => ext(f) === '.pdf');
+    // a serial in the file names (SLES03191-0001.png) tells the edition
+    if ((images.length || pdfs.length) && !editionId) {
+      const serial = images.map((f) => scanproc.serialFromName(f)).find(Boolean);
+      if (serial) editionId = editionForSerial(serial);
+    }
     if ((images.length || pdfs.length) && !editionId) {
       const name = titleFromSource(src);
       const game = findGameByName(name);
@@ -221,14 +244,63 @@ async function importSource(src, ctx = { progress() {}, log() {} }, opts = {}) {
     items.sort((a, b) => (a.page || 0) - (b.page || 0) || a.f.localeCompare(b.f, undefined, { numeric: true }));
     let n = 0;
     const totalScans = items.length + pdfs.length;
+    const origCache = new Map();
+    const sheets = [];
+    let gotFront = false;
+    const step = (msg) => ctx.progress(0.7 + (n / Math.max(totalScans, 1)) * 0.28, msg);
     for (const it of items) {
-      ctx.progress(0.7 + (n++ / Math.max(totalScans, 1)) * 0.28, `Processing ${path.basename(it.f)}`);
+      step(`Processing ${path.basename(it.f)}`);
+      n++;
       try {
+        // flatbed scans: find the item, straighten it, crop it and tell what it is
+        let det = null;
+        if (!['screenshot', 'spine'].includes(it.kind)) {
+          try {
+            det = await scanproc.detect(it.f);
+          } catch (e) {
+            ctx.log?.(`Could not analyse ${path.basename(it.f)}: ${e.message}`);
+          }
+        }
+        const auto = fromFlatbed(det) ? scanproc.typeOf(det) : 'other';
+        if (auto === 'booklet_sheet') {
+          sheets.push({ file: it.f, det });
+          continue;
+        }
+        if (auto !== 'other') {
+          const kind = it.kind === 'other' || (auto.startsWith('disc') && it.kind.startsWith('disc')) ? auto : it.kind;
+          const { buffer, proc } = await scanproc.processSingle(it.f, det, auto, (m) => step(`${path.basename(it.f)}: ${m}`));
+          await scans.addProcessed(editionId, it.f, kind, it.page, buffer, proc, { dpi: Math.round(det.dpi), origCache });
+          if (kind === 'front') gotFront = true;
+          report.scans++;
+          continue;
+        }
         await scans.addImage(editionId, it.f, it.kind, it.page);
+        if (it.kind === 'front') gotFront = true;
         if (it.kind === 'booklet_page') report.booklet++;
         else report.scans++;
       } catch (e) {
         report.skipped.push(`${path.basename(it.f)} (${e.message})`);
+      }
+    }
+    if (sheets.length) {
+      try {
+        step(`Splitting ${sheets.length} booklet sheet${sheets.length === 1 ? '' : 's'} into pages`);
+        const pages = await scanproc.bookletPages(sheets, step);
+        const start = store.get("SELECT MAX(page) AS m FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", editionId).m || 0;
+        for (const p of pages) {
+          const dpi = Math.round(sheets.find((s) => s.file === p.file).det.dpi);
+          await scans.addProcessed(editionId, p.file, 'booklet_page', start + p.page, p.buffer, p.proc, { dpi, origCache });
+          report.booklet++;
+        }
+        // no separate front scan: the booklet's first page is the cover
+        const hasFront = gotFront || store.get("SELECT 1 FROM scans WHERE edition_id = ? AND kind = 'front' AND source = 'own'", editionId);
+        const first = pages.find((p) => p.page === 1);
+        if (!hasFront && first && !start) {
+          await scans.addProcessed(editionId, first.file, 'front', null, first.buffer, { ...first.proc, grey: false, fromBooklet: true }, { dpi: Math.round(sheets[0].det.dpi), origCache });
+          report.scans++;
+        }
+      } catch (e) {
+        report.skipped.push(`booklet sheets (${e.message})`);
       }
     }
     for (const pdf of pdfs) {

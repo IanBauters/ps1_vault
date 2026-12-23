@@ -9,6 +9,7 @@ Set these values as environment variables of the container.
 | `VAULT_PASSWORD` | Empty | The password of the web interface. If it is empty, the vault has no password. |
 | `APP_NAME` | `PS1 Vault` | The name in the sidebar and in the browser tab. |
 | `PORT` | `8080` | The port in the container. The install script connects it to port 8095 of the NAS. |
+| `SCAN_OCR_LANGS` | `eng+nld` | The languages for text recognition on scans (Tesseract codes). The image contains English and Dutch. |
 | `DATA_DIR` | `/data` | The folder for the database, the disc copies, the scans and the cache. |
 | `INBOX_DIR` | `/inbox` | The folder that **Add games** imports from. |
 | `TZ` | `Europe/Brussels` | The time zone. The daily time limits of players use it. |
@@ -51,7 +52,8 @@ The database is `data/vault.db` (SQLite).
 | `dumps` | The disc copies (folder, CUE file, Redump name, verification state). |
 | `tracks` | The tracks of each copy (size, CRC-32, MD5, SHA-1, Match). |
 | `edition_discs` | The link between editions and copies. |
-| `scans` | The scans of each edition. |
+| `scans` | The scans of each edition. The column `proc` has the processing settings of a flatbed scan (position, angle, turn, page half). |
+| `manuals` | The reader text (ASD-STE100) of each edition. |
 | `redump` | The Redump list. |
 | `redump_lookups` | The barcodes from the redump.org disc pages, for each serial. |
 | `psxdc_index`, `psxdc_pages` | The data from PlayStation DataCenter. |
@@ -116,6 +118,12 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `POST` | `/api/editions/:id/psxdc` |
 | `POST` | `/api/editions/:id/share-discs` |
 | `POST` | `/api/editions/:id/upload` |
+| `POST` | `/api/editions/:id/booklet/order` |
+| `GET` | `/api/editions/:id/manual` |
+| `PUT` | `/api/editions/:id/manual` |
+| `DELETE` | `/api/editions/:id/manual` |
+| `GET` | `/api/phone/manual/:id` |
+| `POST` | `/api/scans/:id/turn` |
 | `GET` | `/api/games` |
 | `POST` | `/api/games` |
 | `DELETE` | `/api/games/:id` |

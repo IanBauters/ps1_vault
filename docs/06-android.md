@@ -49,7 +49,21 @@ If you have the game but the vault does not know the barcode:
 
 If the case has no barcode, tap **No barcode? Search by title instead**.
 
-## 6.6 Wanted list
+## 6.6 Read the booklet
+
+When an edition has booklet scans or reader text, its card shows **Read the booklet**.
+
+1. Open the game.
+2. Tap **Read the booklet**.
+3. Swipe to the left or right to turn the pages.
+
+- Turn the phone to landscape to see two pages side by side, as in an open booklet.
+- Pinch or double-tap to zoom. Double-tap again to go back to the full page.
+- When the booklet has reader text, tap **Reader** to read the ASD-STE100 text of the page. Tap **Book** to go back to the scans.
+
+The app keeps the booklet on the phone when you open it the first time. After that, you can read it without a connection to the vault.
+
+## 6.7 Wanted list
 
 1. Tap **Wanted**.
 2. Tap **Add a game**.

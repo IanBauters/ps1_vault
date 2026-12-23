@@ -61,12 +61,14 @@ async function autoCrop(input) {
 }
 
 /** Cut a disc scan into a circle with the centre hole removed. */
-async function discCutout(input) {
+async function discCutout(input, { tight = false } = {}) {
   let img = sharp(input).rotate();
-  try {
-    img = sharp(await img.trim({ threshold: 40 }).toBuffer());
-  } catch {
-    /* already tight */
+  if (!tight) {
+    try {
+      img = sharp(await img.trim({ threshold: 40 }).toBuffer());
+    } catch {
+      /* already tight */
+    }
   }
   const meta = await img.metadata();
   const size = Math.min(meta.width, meta.height, 1600);
@@ -78,6 +80,33 @@ async function discCutout(input) {
     `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" fill="#fff" d="M ${r} ${r} m -${r - 1} 0 a ${r - 1} ${r - 1} 0 1 0 ${2 * (r - 1)} 0 a ${r - 1} ${r - 1} 0 1 0 -${2 * (r - 1)} 0 Z M ${r} ${r} m -${hole} 0 a ${hole} ${hole} 0 1 0 ${2 * hole} 0 a ${hole} ${hole} 0 1 0 -${2 * hole} 0 Z"/></svg>`
   );
   return sharp(square).ensureAlpha().composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
+}
+
+/** Writes the display image, its thumbnail and (for processed scans) the full-size page; returns the scan row id. */
+async function storeDisplay(editionId, { kind, page = null, origName, display, ext, dpi = null, source = 'own', remoteUrl = null, proc = null, full = null }) {
+  const dir = edDir(editionId);
+  const dmeta = await sharp(display).metadata();
+  const { lastInsertRowid } = store.run(
+    'INSERT INTO scans(edition_id, kind, page, file, original, width, height, dpi, source, remote_url, proc) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    editionId, kind, page, 'pending', origName, dmeta.width, dmeta.height, dpi, source, remoteUrl, proc ? JSON.stringify(proc) : null
+  );
+  const id = Number(lastInsertRowid);
+  const file = `${id}${ext}`;
+  fs.writeFileSync(path.join(dir, file), display);
+  await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${id}_t${ext}`));
+  if (full) fs.writeFileSync(path.join(dir, `${id}_full.jpg`), full);
+  store.run('UPDATE scans SET file = ? WHERE id = ?', file, id);
+  return id;
+}
+
+/** Your own scan replaces fetched ones of the same kind, and a PlayStation DataCenter cover replaces a web one. */
+function replaceLower(editionId, kind, page, source) {
+  const lower = source === 'own' ? ['psxdc', 'web'] : source === 'psxdc' ? ['web'] : [];
+  if (lower.length && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
+    for (const s of store.all(`SELECT id, page FROM scans WHERE edition_id = ? AND kind = ? AND source IN (${lower.map(() => '?').join(',')})`, editionId, kind, ...lower)) {
+      if (kind !== 'disc' || !page || !s.page || s.page === page) deleteScan(s.id);
+    }
+  }
 }
 
 /** Store one image scan for an edition. Returns the scan row id. */
@@ -98,26 +127,83 @@ async function addImage(editionId, srcPath, kind, page = null, { source = 'own',
     display = await sharp(buffer).resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
     ext = '.jpg';
   }
-  const dmeta = await sharp(display).metadata();
-  const { lastInsertRowid } = store.run(
-    'INSERT INTO scans(edition_id, kind, page, file, original, width, height, dpi, source, remote_url) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    editionId, kind, page, 'pending', origName, dmeta.width, dmeta.height, dpi, source, remoteUrl
-  );
-  const id = Number(lastInsertRowid);
-  const file = `${id}${ext}`;
-  fs.writeFileSync(path.join(dir, file), display);
-  await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${id}_t${ext}`));
-  store.run('UPDATE scans SET file = ? WHERE id = ?', file, id);
+  const id = await storeDisplay(editionId, { kind, page, origName, display, ext, dpi, source, remoteUrl });
   // the back of your own case carries its barcode: that one becomes the edition's barcode
   if (source === 'own' && ['back', 'inlay'].includes(kind)) await barcodeFromScan(editionId, srcPath);
-  // Your own scan replaces fetched ones of the same kind, and a PlayStation DataCenter cover replaces a web one.
-  const lower = source === 'own' ? ['psxdc', 'web'] : source === 'psxdc' ? ['web'] : [];
-  if (lower.length && ['front', 'back', 'inlay', 'disc'].includes(kind)) {
-    for (const s of store.all(`SELECT id, page FROM scans WHERE edition_id = ? AND kind = ? AND source IN (${lower.map(() => '?').join(',')})`, editionId, kind, ...lower)) {
-      if (kind !== 'disc' || !page || !s.page || s.page === page) deleteScan(s.id);
-    }
-  }
+  replaceLower(editionId, kind, page, source);
   return id;
+}
+
+/** Display image, and for pages the full-size image for the PDF, from a processed scan. */
+const PDF_DPI = 300; // booklet PDF pages; the originals keep their full resolution
+
+async function imagesFor(kind, buffer, proc, dpi = null) {
+  if (kind === 'disc' || kind === 'disc_bottom') return { display: await discCutout(buffer, { tight: true }), ext: '.png', full: null };
+  let img = () => sharp(buffer, { limitInputPixels: false });
+  const grey = !!proc?.grey;
+  const enc = (s, q) => (grey ? s.toColourspace('b-w') : s).jpeg({ quality: q });
+  const display = await enc(img().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }), 90).toBuffer();
+  let full = null;
+  if (kind === 'booklet_page') {
+    const m = await img().metadata();
+    const f = dpi && dpi > PDF_DPI ? PDF_DPI / dpi : 1;
+    full = await enc(f < 1 ? img().resize(Math.round(m.width * f)) : img(), 92).toBuffer();
+  }
+  return { display, ext: '.jpg', full };
+}
+
+/**
+ * Stores a scan that the scan processing has straightened, cropped and turned (lib/scanproc.js).
+ * Several pages can come from one sheet scan: origCache keeps one stored original per source file.
+ */
+async function addProcessed(editionId, srcPath, kind, page, buffer, proc, { dpi = null, origCache = new Map() } = {}) {
+  const dir = edDir(editionId);
+  let origName = origCache.get(srcPath);
+  if (!origName) {
+    origName = uniqueName(path.join(dir, 'orig'), path.basename(srcPath));
+    fs.copyFileSync(srcPath, path.join(dir, 'orig', origName));
+    origCache.set(srcPath, origName);
+  }
+  if (dpi) proc = { ...proc, dpi };
+  const { display, ext, full } = await imagesFor(kind, buffer, proc, dpi);
+  const id = await storeDisplay(editionId, { kind, page, origName, display, ext, dpi: kind === 'booklet_page' && dpi > PDF_DPI ? PDF_DPI : dpi, proc, full });
+  if (['back', 'inlay'].includes(kind)) await barcodeFromScan(editionId, srcPath);
+  replaceLower(editionId, kind, page, 'own');
+  return id;
+}
+
+/**
+ * Makes a scan again from its original, with a change from the check screen:
+ * { turn: 90 | -90 | 180 } turns a page or cover; { discAngle } sets the disc's angle in degrees.
+ */
+async function reprocess(scanId, change = {}) {
+  const s = store.get('SELECT * FROM scans WHERE id = ?', scanId);
+  if (!s || !s.original) throw new Error('This scan has no original to work from');
+  const dir = edDir(s.edition_id);
+  const orig = path.join(dir, 'orig', s.original);
+  if (!isImage(orig)) throw new Error('Only image scans can be turned');
+  const proc = s.proc ? JSON.parse(s.proc) : { type: 'plain', turn: 0 };
+  const isDisc = s.kind === 'disc' || s.kind === 'disc_bottom';
+  if (isDisc && proc.type === 'plain') throw new Error('This disc scan was not processed; upload it again to level it');
+  if (change.turn) {
+    const t = ((Number(change.turn) % 360) + 360) % 360;
+    if (isDisc) proc.discAngle = Number((((proc.discAngle || 0) + t + 540) % 360) - 180);
+    else if (proc.half) proc.pageTurn = ((proc.pageTurn || 0) + t) % 360;
+    else proc.turn = ((proc.turn || 0) + t) % 360;
+  }
+  if (change.discAngle !== undefined && isDisc) proc.discAngle = Math.max(-180, Math.min(180, Number(change.discAngle) || 0));
+  proc.checked = true;
+  const buffer = await require('./scanproc').render(orig, proc);
+  const { display, ext, full } = await imagesFor(s.kind, buffer, proc, proc.dpi || null);
+  for (const f of [s.file, s.file.replace(/(\.\w+)$/, '_t$1'), `${s.id}_full.jpg`]) fs.rmSync(path.join(dir, f), { force: true });
+  const file = `${s.id}${ext}`;
+  fs.writeFileSync(path.join(dir, file), display);
+  await sharp(display).resize({ width: 480, height: 480, fit: 'inside' }).toFormat(ext === '.png' ? 'png' : 'jpeg').toFile(path.join(dir, `${s.id}_t${ext}`));
+  if (full) fs.writeFileSync(path.join(dir, `${s.id}_full.jpg`), full);
+  const m = await sharp(display).metadata();
+  store.run('UPDATE scans SET file = ?, width = ?, height = ?, proc = ? WHERE id = ?', file, m.width, m.height, JSON.stringify(proc), s.id);
+  if (s.kind === 'booklet_page') await buildBookletPdf(s.edition_id);
+  return { id: s.id, proc };
 }
 
 /** Reads the barcode on a case scan and gives it to the edition. Never fails the upload. */
@@ -171,7 +257,7 @@ function jpegPdf(pages) {
   const pagesObj = add(null);
   const kids = [];
   for (const p of pages) {
-    const img = add({ stream: p.jpeg, dict: `<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>` });
+    const img = add({ stream: p.jpeg, dict: `<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /${p.grey ? 'DeviceGray' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>` });
     const W = (p.w / p.dpi) * 72;
     const H = (p.h / p.dpi) * 72;
     const content = Buffer.from(`q ${W.toFixed(2)} 0 0 ${H.toFixed(2)} 0 0 cm /Im0 Do Q`);
@@ -207,6 +293,13 @@ async function buildBookletPdf(editionId) {
   }
   const items = [];
   for (const p of pages) {
+    const full = path.join(dir, `${p.id}_full.jpg`);
+    if (fs.existsSync(full)) {
+      // processed page: already straight, cut out and (for black-and-white pages) grey
+      const m = await sharp(full).metadata();
+      items.push({ jpeg: fs.readFileSync(full), w: m.width, h: m.height, dpi: p.dpi || 300, grey: m.channels === 1 });
+      continue;
+    }
     const src = path.join(dir, 'orig', p.original);
     const img = isImage(src) ? sharp(src).rotate() : sharp(path.join(dir, p.file));
     const { data, info } = await img.flatten({ background: '#ffffff' }).toColourspace('srgb').jpeg({ quality: 92 }).toBuffer({ resolveWithObject: true });
@@ -230,10 +323,10 @@ function deleteScan(id) {
   const s = store.get('SELECT * FROM scans WHERE id = ?', id);
   if (!s) return;
   const dir = edDir(s.edition_id);
-  for (const f of [s.file, s.file.replace(/(\.\w+)$/, '_t$1')]) fs.rmSync(path.join(dir, f), { force: true });
+  for (const f of [s.file, s.file.replace(/(\.\w+)$/, '_t$1'), `${s.id}_full.jpg`]) fs.rmSync(path.join(dir, f), { force: true });
   const others = store.get('SELECT COUNT(*) AS n FROM scans WHERE edition_id = ? AND original = ? AND id != ?', s.edition_id, s.original, id).n;
   if (!others && s.original) fs.rmSync(path.join(dir, 'orig', s.original), { force: true });
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { barcodeFromScan, classify, isImage, addImage, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
+module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };

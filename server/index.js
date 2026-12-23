@@ -12,6 +12,7 @@ const keys = require('./lib/keys');
 const jobs = require('./lib/jobs');
 const discs = require('./lib/discs');
 const scans = require('./lib/scans');
+const manuals = require('./lib/manuals');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
@@ -261,6 +262,21 @@ function psxdcFor(e, discRows) {
   return { serial, status: 'found', fetched: row.fetched_at, ...d };
 }
 
+/** A changing query string for a scan, so browsers fetch it again after it was turned on the check screen. */
+function scanVersion(s) {
+  if (!s.proc) return '';
+  let h = 0;
+  for (const c of s.proc) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return `?v=${(h >>> 0).toString(36)}`;
+}
+
+/** What the scan processing did, for the check screen. */
+function scanProcSummary(s) {
+  if (!s.proc) return null;
+  const p = JSON.parse(s.proc);
+  return { type: p.type, sure: !!p.sure, checked: !!p.checked, method: p.method || null, discAngle: p.discAngle ?? null, grey: !!p.grey, fromBooklet: !!p.fromBooklet };
+}
+
 function editionDetail(e) {
   const discRows = store.all('SELECT ed.disc_no, d.* FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no', e.id);
   const scanRows = store.all('SELECT * FROM scans WHERE edition_id = ? ORDER BY page, id', e.id);
@@ -286,8 +302,9 @@ function editionDetail(e) {
       id: s.id,
       kind: s.kind,
       page: s.page,
-      url: `/media/scans/${e.id}/${s.file}`,
-      thumb: `/media/scans/${e.id}/${s.file.replace(/(\.\w+)$/, '_t$1')}`,
+      url: `/media/scans/${e.id}/${s.file}${scanVersion(s)}`,
+      thumb: `/media/scans/${e.id}/${s.file.replace(/(\.\w+)$/, '_t$1')}${scanVersion(s)}`,
+      proc: scanProcSummary(s),
       original: s.original ? `/media/scans/${e.id}/orig/${encodeURIComponent(s.original)}` : null,
       width: s.width,
       height: s.height,
@@ -295,6 +312,7 @@ function editionDetail(e) {
       source: s.source || 'own',
     })),
     booklet: fs.existsSync(path.join(config.scansDir, String(e.id), 'booklet.pdf')) ? `/media/scans/${e.id}/booklet.pdf` : null,
+    manual: manuals.info(e.id),
     psxdc: psxdcFor(e, discRows),
     downloads: { chdReady, pbpReady, loader: Object.values(settings.loaderStatus()).every((l) => l.present) },
   };
@@ -382,7 +400,7 @@ app.patch('/api/scans/:id', wrap(async (req, res) => {
   if (!s) return res.status(404).json({ error: 'Not found' });
   const kind = req.body?.kind || s.kind;
   const page = req.body?.page !== undefined ? req.body.page : s.page;
-  if (kind !== s.kind && (kind === 'disc' || s.kind === 'disc') && s.original) {
+  if (kind !== s.kind && (kind === 'disc' || s.kind === 'disc') && s.original && !(s.proc && kind.startsWith('disc') && s.kind.startsWith('disc'))) {
     // re-process from the original so the disc cut-out is made (or undone)
     const orig = path.join(scans.edDir(s.edition_id), 'orig', s.original);
     const tmp = path.join(config.tmpDir, `re-${s.id}-${s.original}`);
@@ -403,6 +421,53 @@ app.delete('/api/scans/:id', wrap(async (req, res) => {
   if (s.kind === 'booklet_page') await scans.buildBookletPdf(s.edition_id);
   res.json({ ok: true });
 }));
+
+// the check screen: turn a scan, level a disc, put booklet pages in order
+app.post('/api/scans/:id/turn', wrap(async (req, res) => {
+  const s = store.get('SELECT id FROM scans WHERE id = ?', id(req));
+  if (!s) return res.status(404).json({ error: 'Not found' });
+  const change = {};
+  if (req.body?.turn !== undefined) change.turn = Number(req.body.turn);
+  if (req.body?.discAngle !== undefined) change.discAngle = Number(req.body.discAngle);
+  if (!Object.keys(change).length || Object.values(change).some((v) => !Number.isFinite(v))) return res.status(400).json({ error: 'Give turn or discAngle' });
+  try {
+    res.json(await scans.reprocess(s.id, change));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+}));
+app.post('/api/editions/:id/booklet/order', wrap(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
+  const pages = store.all("SELECT id FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", id(req)).map((r) => r.id);
+  if (!ids || ids.length !== pages.length || !ids.every((x) => pages.includes(x))) return res.status(400).json({ error: 'Send every booklet page of this edition once' });
+  store.tx(() => ids.forEach((sid, i) => store.run('UPDATE scans SET page = ? WHERE id = ?', i + 1, sid)));
+  await scans.buildBookletPdf(id(req));
+  res.json({ ok: true });
+}));
+
+// ---------- manual in ASD-STE100 (kept in the vault only, never in the source) ----------
+app.get('/api/editions/:id/manual', (req, res) => {
+  const m = manuals.get(id(req));
+  if (!m) return res.status(404).json({ error: 'No manual text for this edition' });
+  res.json(m);
+});
+app.put('/api/editions/:id/manual', (req, res) => {
+  if (!store.get('SELECT id FROM editions WHERE id = ?', id(req))) return res.status(404).json({ error: 'Not found' });
+  try {
+    res.json(manuals.save(id(req), req.body?.text));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+app.delete('/api/editions/:id/manual', (req, res) => {
+  manuals.remove(id(req));
+  res.json({ ok: true });
+});
+app.get('/api/phone/manual/:id', (req, res) => {
+  const out = manuals.forPhone(id(req));
+  if (!out) return res.status(404).json({ error: 'No booklet for this edition' });
+  res.json(out);
+});
 
 app.get('/media/scans/:ed/:file', (req, res) => sendInside(res, req.params.ed, '', req.params.file));
 app.get('/media/scans/:ed/orig/:file', (req, res) => sendInside(res, req.params.ed, 'orig', req.params.file, true));
@@ -794,7 +859,9 @@ app.get('/api/collection', (req, res) => {
   const rows = store.all(`SELECT e.id, e.game_id, g.title, g.franchise, g.developer, g.year, e.label, e.region, e.languages, e.serial, e.barcode, e.owned,
       e.cond_disc, e.cond_case, e.cond_booklet,
       (SELECT COUNT(*) FROM edition_discs x WHERE x.edition_id = e.id) AS discs,
-      (SELECT COUNT(*) FROM edition_discs x JOIN dumps d ON d.id = x.dump_id WHERE x.edition_id = e.id AND d.verified = 1) AS verified_discs
+      (SELECT COUNT(*) FROM edition_discs x JOIN dumps d ON d.id = x.dump_id WHERE x.edition_id = e.id AND d.verified = 1) AS verified_discs,
+      (SELECT COUNT(*) FROM scans s WHERE s.edition_id = e.id AND s.kind = 'booklet_page') AS booklet_pages,
+      (SELECT updated_at FROM manuals m WHERE m.edition_id = e.id) AS manual_updated
     FROM editions e JOIN games g ON g.id = e.game_id ORDER BY g.title`);
   const codes = barcodes.all();
   res.json({

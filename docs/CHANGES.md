@@ -2,6 +2,24 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.0, Android app 0.3.0
+
+- Vault: Flatbed scans are identified by their shape and size: front, back, booklet sheet, disc and disc bottom (refer to 3.6.2).
+- Vault: The vault straightens and crops each scan. Dust, hairs and the line at the edge of the glass do not change the crop.
+- Vault: The vault turns scans upright with text recognition.
+- Vault: The vault makes the print of a disc level. It uses the PlayStation logo block, or the text when there is no logo block.
+- Vault: Booklet sheets are cut into pages. The pages go in sequence by their page numbers.
+- Vault: When there is no front scan, the first page of the booklet becomes the front.
+- Vault: Pages without colour are grey in the booklet PDF. The PDF pages are 300 dpi. The originals do not change.
+- Vault: A serial in the file names of scans selects the edition.
+- Vault: New check screen to turn scans, move booklet pages and set the angle of a disc (refer to 3.6.3).
+- Vault: Reader text in ASD-STE100 for each edition, as a Markdown file (refer to 3.6.4).
+- Vault: New condition **Missing** for the disc, the case and the booklet.
+- Vault: The Docker image contains Tesseract with English and Dutch.
+- Android app: **Read the booklet** shows the booklet as a book, with two pages in landscape, zoom and reader mode (refer to 6.6).
+- Android app: The app keeps opened booklets on the phone for use without the vault.
+- Android app: The condition shows in lower case, for example "Booklet missing".
+
 ## 2026-12-23: Console 0.5.0, vault 0.9.5
 
 - Console: At power-on, the console plays the Sony diamond and its chime from your BIOS (refer to 5.10).

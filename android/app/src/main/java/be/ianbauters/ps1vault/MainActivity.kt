@@ -36,6 +36,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         .crossfade(true)
         .build()
 
+    // booklet pages: a larger cache of their own, so manuals stay readable offline
+    val pages: ImageLoader = ImageLoader.Builder(app)
+        .okHttpClient(api.http)
+        .diskCache { DiskCache.Builder().directory(app.filesDir.resolve("manual-pages")).maxSizeBytes(1024L * 1024 * 1024).build() }
+        .respectCacheHeaders(false)
+        .crossfade(true)
+        .build()
+    private val manuals = ManualStore(app)
+
+    /** The booklet that is open, or null. loading: still asking the vault. */
+    val manual = MutableStateFlow<Manual?>(null)
+    val manualLoading = MutableStateFlow(false)
+
     val linked = MutableStateFlow(prefs.linked)
     val collection = MutableStateFlow(store.load())
     val syncing = MutableStateFlow(false)
@@ -110,11 +123,36 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Opens a booklet: the copy on the phone at once, then the vault's version, and keeps all pages for offline use. */
+    fun openManual(e: Edition) {
+        manual.value = manuals.load(e.id) ?: Manual(editionId = e.id, title = e.title, serial = e.serial)
+        viewModelScope.launch {
+            manualLoading.value = true
+            try {
+                val m = api.manual(e.id)
+                manuals.save(m)
+                if (manual.value?.editionId == e.id) manual.value = m
+                online.value = true
+                // fetch every page into the cache now, so the whole booklet works without the vault
+                m.pages.mapNotNull { it.image }.forEach { path ->
+                    pages.enqueue(coil.request.ImageRequest.Builder(getApplication()).data(api.url(path)).build())
+                }
+            } catch (x: VaultError) {
+                if (manual.value?.pages.isNullOrEmpty()) message.value = if (x.status == 0) "This booklet isn't on the phone yet: open it once at home" else x.message
+            } finally {
+                manualLoading.value = false
+            }
+        }
+    }
+
+    fun closeManual() { manual.value = null }
+
     fun cancelPairing() { pairJob?.cancel(); pairCode.value = null }
 
     fun unlink(reason: String? = null) {
         prefs.key = null
         store.clear()
+        manuals.clear()
         collection.value = Collection()
         linked.value = false
         pairError.value = reason

@@ -99,6 +99,7 @@ const ROUTES = {
     ['POST', /^\/api\/phone\/wanted$/],
     ['POST', /^\/api\/phone\/barcode$/],
     ['DELETE', /^\/api\/phone\/wanted\/\d+$/],
+    ['GET', /^\/api\/phone\/manual\/\d+$/],
     SCANS,
   ],
 };

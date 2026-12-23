@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS manuals (
+  edition_id INTEGER PRIMARY KEY REFERENCES editions(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
 `);
 
 // Columns added after the first release.
@@ -115,6 +120,7 @@ for (const [table, col, def] of [
   ['games', 'title_locked', 'INTEGER DEFAULT 0'],
   ['games', 'genre', 'TEXT'],
   ['editions', 'psxdc_serial', 'TEXT'],
+  ['scans', 'proc', 'TEXT'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);

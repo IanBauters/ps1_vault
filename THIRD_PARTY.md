@@ -20,7 +20,11 @@ The stylesheet, layout and most icons are shared with Arca (IanBauters/arca). Th
 
 ## Tools in the Docker image
 
-chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript (AGPL), installed from Ubuntu packages.
+chdman (MAME, BSD-3-Clause / GPL-2.0), 7-Zip (LGPL), Poppler (GPL), Ghostscript (AGPL), [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) with its English and Dutch language data (Apache-2.0), installed from Ubuntu packages.
+
+## Scan processing
+
+Flatbed scans are analysed with [OpenCV](https://opencv.org) (Apache-2.0) in its WebAssembly build [@techstark/opencv-js](https://github.com/TechStark/opencv-js) (Apache-2.0). Text recognition (for orientation, page numbers and the PlayStation logo block) uses Tesseract. Manual texts that you add are kept only on your own NAS.
 
 ## Barcodes
 

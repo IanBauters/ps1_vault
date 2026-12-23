@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -89,6 +90,8 @@ private fun Main(vm: AppVM) {
             open?.let { g -> GameScreen(vm, g) { open = null } }
         }
         if (searchOpen) SearchSheet(vm) { searchOpen = false }
+        val manual by vm.manual.collectAsStateWithLifecycle()
+        if (manual != null) ManualScreen(vm) { vm.closeManual() }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
 }
@@ -383,8 +386,22 @@ private fun EditionCard(vm: AppVM, e: Edition) {
                 else -> Badge("NOT RIPPED", w.sub)
             }
         }
+        if (e.hasManual) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(w.bg).clickable { vm.openManual(e) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.MenuBook, null, tint = w.ink, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (e.booklet_pages > 0) "Read the booklet · ${e.booklet_pages} pages" else "Read the manual text",
+                    style = MaterialTheme.typography.labelLarge, color = w.ink,
+                )
+            }
+        }
         if (e.owned) {
-            val cond = listOfNotNull(e.cond_disc?.let { "Disc $it" }, e.cond_case?.let { "Case $it" }, e.cond_booklet?.let { "Booklet $it" })
+            val cond = listOfNotNull(e.cond_disc?.let { "Disc ${it.lowercase()}" }, e.cond_case?.let { "Case ${it.lowercase()}" }, e.cond_booklet?.let { "Booklet ${it.lowercase()}" })
             if (cond.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(cond.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = w.sub) }
         } else {
             Spacer(Modifier.height(6.dp))
