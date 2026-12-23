@@ -28,7 +28,8 @@ The vault does long tasks as jobs. One job runs at a time. The **Overview** page
 |---|---|---|
 | `import` | Imports a folder or a zip file. | **Add games**, or an upload from the PS1 Disc Tool |
 | `align` | Aligns the music tracks of one disc with Redump. | **Line up with Redump** |
-| `booklet-again` | Makes the booklet pages of one edition again from the stored sheet scans. | **Make the booklet again** on the check screen |
+| `booklet-again` | Makes the booklet pages of one edition again from the stored sheet scans. | (used by `scans-again`) |
+| `scans-again` | Processes all scans of one edition again from the originals. | **Process all scans again** on the check screen |
 | `align-all` | Aligns all discs that are not bit-perfect. | One time, after the update to 0.9.3 |
 | `verify` | Reads all disc files and compares the checksums. | **Verify all discs** |
 | `redump-fetch` | Gets the Redump list from redump.org. | **Update from redump.org** |
@@ -120,6 +121,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `POST` | `/api/editions/:id/share-discs` |
 | `POST` | `/api/editions/:id/upload` |
 | `POST` | `/api/editions/:id/booklet/again` |
+| `POST` | `/api/editions/:id/scans/again` |
 | `POST` | `/api/editions/:id/booklet/order` |
 | `GET` | `/api/editions/:id/manual` |
 | `PUT` | `/api/editions/:id/manual` |

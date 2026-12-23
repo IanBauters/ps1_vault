@@ -2,6 +2,14 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.5
+
+- Vault: A thin line that touches an item (the edge of the glass, a shadow) does not make the crop larger. Before, the crop of some backs had a strip of the scanner lid and an incorrect angle.
+- Vault: The vault does not identify disc bottoms. All round scans are discs, and the vault makes their print level.
+- Vault: The vault finds the top of a disc from the PlayStation logo block itself: the symbol is above the word PlayStation.
+- Vault: New disc turner on the check screen. Turn the disc with the mouse or the trackpad, with a level line, fine steps, the arrow keys and an angle field (refer to 3.6.3).
+- Vault: **Process all scans again** on the check screen processes the front, the back, the discs and the booklet again from the originals.
+
 ## 2026-12-23: Console 0.5.1, vault 0.10.4
 
 - Console: The console removes the key and the Wi-Fi password from `ps1console.txt` also when the boot partition is read-only. Before, they stayed in the file.

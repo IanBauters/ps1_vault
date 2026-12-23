@@ -78,6 +78,7 @@ async function redumpBarcodes(editionId, force = false) {
 const align = require('./lib/align');
 jobs.register('align', ({ dumpId }, ctx) => align.alignDump(dumpId, ctx));
 jobs.register('booklet-again', ({ editionId }, ctx) => scans.redoBooklet(editionId, ctx));
+jobs.register('scans-again', ({ editionId }, ctx) => scans.redoScans(editionId, ctx));
 jobs.register('align-all', async (_, ctx) => {
   const ds = store.all('SELECT id FROM dumps WHERE verified = 0');
   const out = [];
@@ -485,6 +486,11 @@ app.post('/api/scans/:id/turn', wrap(async (req, res) => {
     res.status(400).json({ error: e.message });
   }
 }));
+app.post('/api/editions/:id/scans/again', (req, res) => {
+  const ed = store.get('SELECT g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', id(req));
+  if (!ed) return res.status(404).json({ error: 'Not found' });
+  res.json({ jobId: jobs.enqueue('scans-again', `Scans again: ${ed.title} (${id(req)})`, { editionId: id(req) }) });
+});
 app.post('/api/editions/:id/booklet/again', (req, res) => {
   const ed = store.get('SELECT g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', id(req));
   if (!ed) return res.status(404).json({ error: 'Not found' });

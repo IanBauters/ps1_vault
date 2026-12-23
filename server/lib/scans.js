@@ -194,6 +194,14 @@ async function reprocess(scanId, change = {}) {
   if (change.discAngle !== undefined && isDisc) proc.discAngle = Math.max(-180, Math.min(180, Number(change.discAngle) || 0));
   proc.checked = true;
   const buffer = await require('./scanproc').render(orig, proc);
+  await rewrite(s, buffer, proc);
+  if (s.kind === 'booklet_page') await buildBookletPdf(s.edition_id);
+  return { id: s.id, proc };
+}
+
+/** Replaces the images of a scan row with a newly processed image, keeping its id, kind and page. */
+async function rewrite(s, buffer, proc) {
+  const dir = edDir(s.edition_id);
   const { display, ext, full } = await imagesFor(s.kind, buffer, proc, proc.dpi || null);
   for (const f of [s.file, s.file.replace(/(\.\w+)$/, '_t$1'), `${s.id}_full.jpg`]) fs.rmSync(path.join(dir, f), { force: true });
   const file = `${s.id}${ext}`;
@@ -202,8 +210,43 @@ async function reprocess(scanId, change = {}) {
   if (full) fs.writeFileSync(path.join(dir, `${s.id}_full.jpg`), full);
   const m = await sharp(display).metadata();
   store.run('UPDATE scans SET file = ?, width = ?, height = ?, proc = ? WHERE id = ?', file, m.width, m.height, JSON.stringify(proc), s.id);
-  if (s.kind === 'booklet_page') await buildBookletPdf(s.edition_id);
-  return { id: s.id, proc };
+}
+
+/**
+ * Processes all flatbed scans of an edition again from their originals, with the current scan processing:
+ * fronts, backs and discs in place (same kind), and the booklet from its sheets.
+ */
+async function redoScans(editionId, ctx = { progress() {} }) {
+  const sp = require('./scanproc');
+  const dir = edDir(editionId);
+  const singles = store.all("SELECT * FROM scans WHERE edition_id = ? AND proc IS NOT NULL AND kind != 'booklet_page'", editionId)
+    .filter((r) => { const p = JSON.parse(r.proc); return p.type !== 'booklet_sheet' && p.type !== 'plain' && !p.fromBooklet; });
+  const out = { scans: 0, pages: 0, skipped: [] };
+  for (const [i, s] of singles.entries()) {
+    ctx.progress(0.02 + 0.4 * (i / Math.max(singles.length, 1)), `Processing ${s.original} again`);
+    const orig = path.join(dir, 'orig', s.original);
+    try {
+      const det = await sp.detect(orig);
+      if (!det) throw new Error('no item found on the scan');
+      let type = sp.typeOf(det);
+      if (s.kind === 'disc' || s.kind === 'disc_bottom') type = 'disc';
+      else if (['front', 'back', 'inlay', 'spine', 'other'].includes(s.kind)) type = type === 'back' || type === 'front' ? type : s.kind === 'back' ? 'back' : 'front';
+      const { buffer, proc } = await sp.processSingle(orig, det, type);
+      proc.dpi = Math.round(det.dpi);
+      if (s.kind === 'disc_bottom') s.kind = 'disc';
+      store.run('UPDATE scans SET kind = ? WHERE id = ?', s.kind, s.id);
+      await rewrite(s, buffer, proc);
+      out.scans++;
+    } catch (e) {
+      out.skipped.push(`${s.original} (${e.message})`);
+    }
+  }
+  const hasSheets = store.all("SELECT proc FROM scans WHERE edition_id = ? AND kind = 'booklet_page' AND proc IS NOT NULL", editionId).some((r) => JSON.parse(r.proc).type === 'booklet_sheet');
+  if (hasSheets) {
+    const r = await redoBooklet(editionId, { progress: (p, m) => ctx.progress(0.45 + 0.55 * p, m) });
+    out.pages = r.pages;
+  }
+  return out;
 }
 
 /** Reads the barcode on a case scan and gives it to the edition. Never fails the upload. */
@@ -372,4 +415,4 @@ function deleteScan(id) {
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, redoBooklet, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
+module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, redoBooklet, redoScans, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };

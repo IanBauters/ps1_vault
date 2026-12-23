@@ -117,7 +117,7 @@ Use these settings on the flatbed scanner (for example the Epson Perfection V39)
 
 The vault does these steps for each flatbed scan:
 
-1. It finds the item on the glass. It ignores dust, hairs and the line at the edge of the glass. Only shapes that are larger than 2 cm by 1 cm count. For cream booklet paper, it finds the edge of the paper by its colour, because the edge is almost not visible against the white lid.
+1. It finds the item on the glass. It ignores dust, hairs, shadows and the line at the edge of the glass, also when such a line touches the item. Only shapes that are larger than 2 cm by 1 cm count. For cream booklet paper, it finds the edge of the paper by its colour, because the edge is almost not visible against the white lid.
 2. It measures the item and identifies it:
 
    | Shape and size | Identification |
@@ -125,12 +125,13 @@ The vault does these steps for each flatbed scan:
    | Square, approximately 12 × 12 cm | Front |
    | Rectangle, approximately 16.5 × 12.4 cm | Back |
    | Rectangle, approximately 24 × 12 cm | Booklet sheet |
-   | Circle, approximately 12 cm, with print | Disc |
-   | Circle, approximately 12 cm, dark | Disc bottom |
+   | Circle, approximately 12 cm | Disc (the printed side) |
+
+   The vault does not identify the bottom of a disc. If you scan one, set it to **Disc bottom** manually with **Change**.
 
 3. It straightens the item and crops it.
 4. It turns the item upright. For a front, it uses the black PlayStation band: at the bottom on PAL fronts, on the left on US fronts. For other items, and for fronts without this band, it uses text recognition.
-5. For a disc, it finds the PlayStation logo block and makes the print level. If the disc has no logo block, it finds the angle where the most text is readable.
+5. For a disc, it finds the PlayStation logo block and makes the print level. The edges of the block give the angle. The large symbol in the block is above the word PlayStation, and this gives the top. If the disc has no logo block, the vault finds the angle where the most text is readable.
 6. For booklet sheets, it cuts each sheet into two pages. It reads the page numbers and puts the pages in sequence. On a sheet side, the left page has an even number, and the sum of the two numbers is the number of pages plus 1. If a page number is not readable, the vault uses the sequence of the scans.
 7. If there is no front scan, the first page of the booklet becomes the front.
 8. Pages without colour become grey in the booklet PDF. The original scans keep their colour.
@@ -147,13 +148,13 @@ When the vault is not sure about a scan, **N to check** shows next to **Scans** 
 2. For each scan, do one of these steps:
    - To turn a scan, click the left or right turn button.
    - To move a booklet page, click the left or right arrow.
-   - To change the angle of a disc, move the slider. The buttons turn the disc by 1°.
+   - To change the angle of a disc, click **Turn**. Grab the disc with the mouse or the trackpad and turn it until the print is level with the line. The disc turns while you move. You can also use the buttons (0.5° and 90°), the arrow keys (0.5°, with Shift 5°) or type the angle. Click **Save**.
    - If the scan is correct, click the tick.
 3. Close the check screen.
 
 The vault makes the scan again from the original after each change. After a change to the booklet, the vault makes the booklet PDF again.
 
-To make all booklet pages again from the stored sheet scans, click **Make the booklet again** at the top of the check screen. Use this after an update of the scan processing. You do not have to scan or upload the sheets again. The vault replaces the pages and their turns and sequence.
+To process all scans again from the stored originals, click **Process all scans again** at the top of the check screen. Use this after an update of the scan processing. You do not have to scan or upload again. The vault measures, straightens and turns the front, the back and the discs again, and makes the booklet pages again. Your turns and changes on the check screen are replaced.
 
 ### 3.6.4 Reader text of the booklet
 

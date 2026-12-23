@@ -82,7 +82,31 @@ test('detects, measures and straightens items on the glass, ignoring dust and ha
   const disc = await flatbed(path.join(dir, 'd.png'), { circle: 12 }, 0, { fill: '#e8e4da' });
   assert.strictEqual(sp.typeOf(await sp.detect(disc)), 'disc');
   const bottom = await flatbed(path.join(dir, 'e.png'), { circle: 12 }, 0, { fill: '#0c0c0e' });
-  assert.strictEqual(sp.typeOf(await sp.detect(bottom)), 'disc_bottom');
+  // the vault never guesses a disc bottom: a round scan is the printed side
+  assert.strictEqual(sp.typeOf(await sp.detect(bottom)), 'disc');
+});
+
+test('a thin line that touches the item does not stretch the outline', async () => {
+  const dir = path.join(tmp, 'line');
+  fs.mkdirSync(dir);
+  const W = cm(21);
+  const H = cm(29.7);
+  const [x, y] = [cm(9.6), cm(10)];
+  const w = cm(16.5);
+  const h = cm(12.4);
+  // a back insert near the corner, with a thin dark line (the edge of the glass, a shadow) running into it
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#fbfbfb"/>
+    <defs><pattern id="print" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#2a4a9a"/><rect width="12" height="12" fill="#e8c840"/></pattern></defs>
+    <g transform="rotate(-0.5 ${x} ${y})"><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" fill="url(#print)"/></g>
+    <line x1="${cm(1.3)}" y1="${cm(0.3)}" x2="${cm(1.3)}" y2="${cm(18)}" stroke="#555" stroke-width="3"/>
+    <line x1="${cm(1.3)}" y1="${cm(0.3)}" x2="${cm(15)}" y2="${cm(0.3)}" stroke="#555" stroke-width="3"/></svg>`;
+  const f = path.join(dir, 'back.png');
+  await sharp(Buffer.from(svg)).withMetadata({ density: DPI }).png().toFile(f);
+  const d = await sp.detect(f);
+  assert.strictEqual(sp.typeOf(d), 'back');
+  const long = Math.max(d.cm.w, d.cm.h);
+  const short = Math.min(d.cm.w, d.cm.h);
+  assert.ok(Math.abs(long - 16.5) < 0.2 && Math.abs(short - 12.4) < 0.2, JSON.stringify(d.cm));
 });
 
 test('a cream booklet sheet is measured by its paper, not by its print', async () => {
@@ -119,7 +143,7 @@ test('a scan set named by serial goes to that edition, keeps originals and can b
   const report = await importSource(dir);
   assert.strictEqual(report.editionId, Number(eid), JSON.stringify(report));
   const rows = store.all('SELECT * FROM scans WHERE edition_id = ? ORDER BY id', eid);
-  assert.deepStrictEqual(rows.map((r) => r.kind), ['front', 'disc_bottom']);
+  assert.deepStrictEqual(rows.map((r) => r.kind), ['front', 'disc']);
   const edDir = path.join(process.env.DATA_DIR, 'scans', String(eid));
   for (const r of rows) {
     assert.ok(fs.existsSync(path.join(edDir, 'orig', r.original)), 'original kept');
@@ -143,8 +167,10 @@ test('real scan set: every scan is recognised and the booklet comes out in readi
   const pages = store.all("SELECT page FROM scans WHERE edition_id = ? AND kind = 'booklet_page' ORDER BY page", eid).map((r) => r.page);
   assert.deepStrictEqual(pages, Array.from({ length: pages.length }, (_, i) => i + 1));
   assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, 'scans', String(eid), 'booklet.pdf')));
-  // and once more from the stored originals
-  const again = await require('../lib/scans').redoBooklet(Number(eid));
+  // and once more from the stored originals, all scans
+  const all = await require('../lib/scans').redoScans(Number(eid));
+  assert.deepStrictEqual(all.skipped, []);
+  const again = { pages: all.pages };
   assert.strictEqual(again.pages, pages.length);
   const pages2 = store.all("SELECT page, original FROM scans WHERE edition_id = ? AND kind = 'booklet_page' ORDER BY page", eid);
   assert.deepStrictEqual(pages2.map((r) => r.page), pages);

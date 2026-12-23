@@ -83,37 +83,17 @@ async function detect(input) {
     cv.Canny(blurred, edges, 10, 30);
     cv.dilate(edges, edges, keep(cv.Mat.ones(5, 5, cv.CV_8U)));
     cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, keep(cv.Mat.ones(21, 21, cv.CV_8U)));
-    const labels = keep(new cv.Mat());
-    const stats = keep(new cv.Mat());
-    const cents = keep(new cv.Mat());
-    const n = cv.connectedComponentsWithStats(edges, labels, stats, cents, 8, cv.CV_32S);
-    const good = new Set();
-    for (let i = 1; i < n; i++) {
-      const bw = stats.intAt(i, cv.CC_STAT_WIDTH);
-      const bh = stats.intAt(i, cv.CC_STAT_HEIGHT);
-      if (Math.max(bw, bh) > 2 * pxcm && Math.min(bw, bh) > 1 * pxcm) good.add(i);
-    }
-    if (!good.size) return null;
-    const mask = keep(cv.Mat.zeros(h, w, cv.CV_8UC1));
-    const ld = labels.data32S;
-    const md = mask.data;
-    for (let i = 0; i < ld.length; i++) if (good.has(ld[i])) md[i] = 255;
-    const contours = keep(new cv.MatVector());
-    const hier = keep(new cv.Mat());
-    cv.findContours(mask, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-    const all = [];
-    for (let i = 0; i < contours.size(); i++) {
-      const c = contours.get(i);
-      for (let j = 0; j < c.data32S.length; j++) all.push(c.data32S[j]);
-      c.delete();
-    }
-    const pts = keep(cv.matFromArray(all.length / 2, 1, cv.CV_32SC2, all));
-    const rr = normRect(cv, cv.minAreaRect(pts));
-    const hull = keep(new cv.Mat());
-    cv.convexHull(pts, hull, false, true);
-    const area = cv.contourArea(hull);
-    const per = cv.arcLength(hull, true);
-    const roundness = per ? (4 * Math.PI * area) / (per * per) : 0;
+    // Thin lines (the edge of the glass, a shadow, a hair) that touch the item must not stretch its outline:
+    // measure once without them; keep that unless it leaves too little (an item that is only an outline)
+    const opened = keep(new cv.Mat());
+    cv.morphologyEx(edges, opened, cv.MORPH_OPEN, keep(cv.Mat.ones(13, 13, cv.CV_8U)));
+    const full = unionShape(cv, edges, w, h, pxcm, keep);
+    if (!full) return null;
+    const thin = unionShape(cv, opened, w, h, pxcm, keep);
+    const use = thin && thin.area >= 0.5 * full.area ? thin : full;
+    const rr = use.rect;
+    const hull = use.hull;
+    const roundness = use.roundness;
     // how dark the inside is: the data side of a disc is dark, a printed label is not
     const hullMask = keep(cv.Mat.zeros(h, w, cv.CV_8UC1));
     const hv = keep(new cv.MatVector());
@@ -205,12 +185,48 @@ function paperRect(cv, src, w, h, keep) {
   return cv.contourArea(hull) / (r.w * r.h) > 0.95 ? r : null;
 }
 
+/** The outline of all shapes larger than 2 × 1 cm in a mask: rotated rectangle, hull, area and roundness. */
+function unionShape(cv, mask, w, h, pxcm, keep) {
+  const labels = keep(new cv.Mat());
+  const stats = keep(new cv.Mat());
+  const cents = keep(new cv.Mat());
+  const n = cv.connectedComponentsWithStats(mask, labels, stats, cents, 8, cv.CV_32S);
+  const good = new Set();
+  for (let i = 1; i < n; i++) {
+    const bw = stats.intAt(i, cv.CC_STAT_WIDTH);
+    const bh = stats.intAt(i, cv.CC_STAT_HEIGHT);
+    if (Math.max(bw, bh) > 2 * pxcm && Math.min(bw, bh) > 1 * pxcm) good.add(i);
+  }
+  if (!good.size) return null;
+  const m = keep(cv.Mat.zeros(h, w, cv.CV_8UC1));
+  const ld = labels.data32S;
+  const md = m.data;
+  for (let i = 0; i < ld.length; i++) if (good.has(ld[i])) md[i] = 255;
+  const contours = keep(new cv.MatVector());
+  const hier = keep(new cv.Mat());
+  cv.findContours(m, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+  const all = [];
+  for (let i = 0; i < contours.size(); i++) {
+    const c = contours.get(i);
+    for (let j = 0; j < c.data32S.length; j++) all.push(c.data32S[j]);
+    c.delete();
+  }
+  const pts = keep(cv.matFromArray(all.length / 2, 1, cv.CV_32SC2, all));
+  const rect = normRect(cv, cv.minAreaRect(pts));
+  const hull = keep(new cv.Mat());
+  cv.convexHull(pts, hull, false, true);
+  const area = cv.contourArea(hull);
+  const per = cv.arcLength(hull, true);
+  return { rect, hull, area, roundness: per ? (4 * Math.PI * area) / (per * per) : 0 };
+}
+
 /** What the item is, from its shape and size. */
 function typeOf(d) {
   if (!d) return 'other';
   const long = Math.max(d.cm.w, d.cm.h);
   const short = Math.min(d.cm.w, d.cm.h);
-  if (d.roundness > 0.9 && long > 10.5 && long < 13) return d.lightShare < 0.04 && d.mean < 110 ? 'disc_bottom' : 'disc';
+  // a round item is always the printed side: the vault does not guess disc bottoms (set one by hand if needed)
+  if (d.roundness > 0.9 && long > 10.5 && long < 13) return 'disc';
   if (long > 20.5 && long < 26 && short > 10.5 && short < 13.5) return 'booklet_sheet';
   if (long > 14.5 && long < 17.8 && short > 11 && short < 13.8) return 'back';
   if (long > 10.5 && long < 13.4 && short > 10.5 && long / short < 1.12) return 'front';
@@ -402,7 +418,21 @@ async function discAngle(buf, dpi) {
     const crop = await sharp(buf).extract(box).png({ compressionLevel: 1 }).toBuffer();
     const fine = (await logoSquares(crop, dpi)).sort((a, b) => Math.hypot(a.cx - half, a.cy - half) - Math.hypot(b.cx - half, b.cy - half))[0];
     const base = fine ? fine.angle : q.angle;
-    // the logo block with its serial above and PAL below; read it at each quarter turn
+    // Which side is up: in the logo block the large symbol sits above the small "PlayStation" word,
+    // so the marks inside the block lean towards the top. Turn the block level and see where they lean.
+    const side = Math.round((fine ? Math.min(fine.w, fine.h) : Math.min(q.w, q.h) / s));
+    const level = await sharp(crop).rotate(-base, { background: '#ffffff' }).toBuffer({ resolveWithObject: true });
+    const inner = Math.round(side * 0.8);
+    const lx = Math.round((level.info.width - inner) / 2);
+    const ly = Math.round((level.info.height - inner) / 2);
+    const lean = await markLean(await sharp(level.data).extract({ left: Math.max(0, lx), top: Math.max(0, ly), width: Math.min(inner, level.info.width), height: Math.min(inner, level.info.height) }).toBuffer());
+    if (lean && Math.max(Math.abs(lean.dx), Math.abs(lean.dy)) > 0.03) {
+      let k;
+      if (Math.abs(lean.dy) >= Math.abs(lean.dx)) k = lean.dy < 0 ? 0 : 180;
+      else k = lean.dx < 0 ? 90 : 270;
+      return { angle: norm180(-base + k), method: 'logo', sure: true };
+    }
+    // no clear lean: read the text around the block at each quarter turn
     const ctx = Math.round((Math.max(q.w, q.h) / s) * 1.5);
     const cbox = { left: Math.max(0, fx - ctx), top: Math.max(0, fy - ctx) };
     cbox.width = Math.min(meta.width - cbox.left, 2 * ctx);
@@ -410,7 +440,7 @@ async function discAngle(buf, dpi) {
     const area = await sharp(buf).extract(cbox).png({ compressionLevel: 1 }).toBuffer();
     let best = null;
     for (const k of [0, 90, 180, 270]) {
-      const a = -base + k; // clockwise turn that levels the block, then quarter turns
+      const a = -base + k;
       const b = await sharp(area).rotate(a, { background: '#ffffff' }).toBuffer();
       const words = await ocrWords(b, { psm: 11, maxSide: 1400 });
       const hits = words.filter((w) => /playstation|^pal$|^s[cl][eu][sd]|^sces|^sles/i.test(w.text) && w.conf >= 40).length;
@@ -434,6 +464,56 @@ async function discAngle(buf, dpi) {
   }
   if (best.s < 3) return { angle: 0, method: 'none', sure: false };
   return { angle: norm180(best.a), method: 'text', sure: best.s >= 6 };
+}
+
+/**
+ * Inside a level logo block: the centre of the marks (the colour that is not the block's fill),
+ * relative to the middle, as a fraction of the size. Negative dy: the marks lean to the top.
+ */
+async function markLean(buf) {
+  const { data, info } = await sharp(buf).greyscale().resize(200, 200, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+  const hist = new Array(256).fill(0);
+  for (const v of data) hist[v]++;
+  // Otsu threshold
+  const total = data.length;
+  let sum = 0;
+  for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let sumB = 0;
+  let wB = 0;
+  let best = 0;
+  let thr = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) ** 2;
+    if (between > best) {
+      best = between;
+      thr = t;
+    }
+  }
+  let dark = 0;
+  for (const v of data) if (v <= thr) dark++;
+  const marksAreLight = dark > total / 2; // a black block with white marks
+  let n = 0;
+  let sx = 0;
+  let sy = 0;
+  for (let y = 0; y < info.height; y++) {
+    for (let x = 0; x < info.width; x++) {
+      const v = data[y * info.width + x];
+      if (marksAreLight ? v > thr : v <= thr) {
+        n++;
+        sx += x;
+        sy += y;
+      }
+    }
+  }
+  if (n < total * 0.03) return null;
+  return { dx: sx / n / info.width - 0.5, dy: sy / n / info.height - 0.5 };
 }
 
 function norm180(a) {
