@@ -14,6 +14,7 @@ module.exports = {
   cacheDir: path.join(dataDir, 'cache'),
   systemDir: path.join(dataDir, 'system'),
   tmpDir: path.join(dataDir, 'tmp'),
+  trashDir: path.join(dataDir, 'trash'),
   redumpUrl: process.env.REDUMP_URL || 'http://redump.org/datfile/psx/',
   // Reference SHA-1s for the PSP loader files, used only to tell the user whether an upload looks right.
   knownLoader: {

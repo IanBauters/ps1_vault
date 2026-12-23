@@ -1,5 +1,6 @@
 // Imports a folder or archive: disc rips (cue/bin, chd), .sbi files and scans.
 'use strict';
+const { normSerial } = require('./serials');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -15,15 +16,28 @@ const { parseName, displayTitle, regionLabel } = require('./redump');
 const run = promisify(execFile);
 const ARCHIVES = ['.zip', '.7z', '.rar'];
 
+// Synology and other systems keep their own files next to yours: never import those.
+const SKIP = new Set(['__MACOSX', '@eaDir', '#recycle', '#snapshot', '@Recycle', '$RECYCLE.BIN', 'System Volume Information', 'Thumbs.db', 'desktop.ini']);
 function walk(dir) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name.startsWith('.') || e.name === '__MACOSX') continue;
+    if (e.name.startsWith('.') || SKIP.has(e.name) || e.name.includes('@SynoEAStream') || e.name.includes('@SynoResource')) continue;
+    if (e.isSymbolicLink()) continue; // a link can point anywhere on the NAS
     const p = path.join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p));
-    else out.push(p);
+    else if (e.isFile()) out.push(p);
   }
   return out;
+}
+
+const MAX_UNPACKED = Number(process.env.MAX_UNPACKED_GB || 20) * 1024 ** 3;
+/** Size and number of files inside an archive, from its listing, before it is unpacked. */
+async function archiveSize(file) {
+  const { stdout } = await run('7z', ['l', '-slt', file], { maxBuffer: 1 << 28 });
+  let bytes = 0;
+  let files = 0;
+  for (const m of stdout.matchAll(/^Size = (\d+)$/gm)) { bytes += Number(m[1]); files++; }
+  return { bytes, files };
 }
 
 /** "54eaa0fd-Magical_Racing_Tour.zip" → "Magical Racing Tour" */
@@ -57,7 +71,7 @@ function findGameByName(name) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-const PIXAR = ['toy story', 'bug s life', 'monsters', 'finding nemo', 'incredibles', 'cars', 'ratatouille', 'wall e', 'up'];
+const PIXAR = ['toy story', 'bug s life', 'luizenleven', '1001 pattes', 'monsters', 'finding nemo', 'incredibles', 'cars', 'ratatouille', 'wall e', 'up'];
 function guessFranchise(title) {
   const t = norm(title).join(' ');
   if (t.includes('star wars') || t.includes('episode i') || t.includes('jedi') || t.includes('rebel assault')) return 'Star Wars';
@@ -76,7 +90,7 @@ function createEdition(gameId, info) {
   const label = (info.extra || []).filter((x) => !/^(v\d|Rev )/i.test(x)).join(', ') || 'Original';
   const { lastInsertRowid } = store.run(
     'INSERT INTO editions(game_id, label, region, languages, serial) VALUES(?,?,?,?,?)',
-    gameId, label, info.region || null, (info.languages || []).join(', ') || null, info.serial || null
+    gameId, label, info.region || null, (info.languages || []).join(', ') || null, normSerial(info.serial) || info.serial || null
   );
   return Number(lastInsertRowid);
 }
@@ -102,7 +116,15 @@ async function extractArchive(file, ctx) {
   fs.mkdirSync(config.tmpDir, { recursive: true });
   const dir = fs.mkdtempSync(path.join(config.tmpDir, 'import-'));
   ctx.progress(0.01, `Unpacking ${path.basename(file)}`);
-  await run('7z', ['x', '-y', `-o${dir}`, file], { maxBuffer: 1 << 26 });
+  const size = await archiveSize(file).catch(() => null);
+  if (size) {
+    let free = Infinity;
+    try { const st = fs.statfsSync(config.tmpDir); free = st.bavail * st.bsize; } catch { /* unknown */ }
+    if (size.bytes > MAX_UNPACKED) throw new Error(`${path.basename(file)} unpacks to ${(size.bytes / 1024 ** 3).toFixed(1)} GB, more than ${(MAX_UNPACKED / 1024 ** 3).toFixed(0)} GB`);
+    if (size.bytes > free - 1024 ** 3) throw new Error(`Not enough free space to unpack ${path.basename(file)} (${(size.bytes / 1024 ** 3).toFixed(1)} GB needed)`);
+    if (size.files > 20000) throw new Error(`${path.basename(file)} holds more than 20,000 files`);
+  }
+  await run('7z', ['x', '-y', '-snl', `-o${dir}`, file], { maxBuffer: 1 << 26 });
   return dir;
 }
 
@@ -199,7 +221,7 @@ async function importSource(src, ctx = { progress() {}, log() {} }, opts = {}) {
       }
       const first = imported[0];
       if (!editionId && first.serial) {
-        const row = store.get('SELECT e.id FROM editions e WHERE e.serial = ? ORDER BY e.id LIMIT 1', first.serial);
+        const row = store.get("SELECT e.id FROM editions e WHERE replace(upper(e.serial), '-', '') = ? ORDER BY e.owned DESC, e.id LIMIT 1", (normSerial(first.serial) || first.serial).replace('-', ''));
         if (row) editionId = row.id;
       }
       if (!editionId) {
@@ -213,7 +235,7 @@ async function importSource(src, ctx = { progress() {}, log() {} }, opts = {}) {
         store.run('INSERT INTO edition_discs(edition_id, disc_no, dump_id) VALUES(?,?,?) ON CONFLICT(edition_id, disc_no) DO UPDATE SET dump_id = excluded.dump_id', editionId, no, r.dumpId);
       });
       const ed = store.get('SELECT * FROM editions WHERE id = ?', editionId);
-      if (!ed.serial && imported[0].serial) store.run('UPDATE editions SET serial = ? WHERE id = ?', imported[0].serial, editionId);
+      if (!ed.serial && imported[0].serial) store.run('UPDATE editions SET serial = ? WHERE id = ?', normSerial(imported[0].serial) || imported[0].serial, editionId);
     }
 
     // Scans.
@@ -286,6 +308,7 @@ async function importSource(src, ctx = { progress() {}, log() {} }, opts = {}) {
       try {
         step(`Splitting ${sheets.length} booklet sheet${sheets.length === 1 ? '' : 's'} into pages`);
         const pages = await scanproc.bookletPages(sheets, step);
+        if (pages.warnings?.length) report.warnings = [...(report.warnings || []), ...pages.warnings];
         const start = store.get("SELECT MAX(page) AS m FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", editionId).m || 0;
         for (const p of pages) {
           const dpi = Math.round(sheets.find((s) => s.file === p.file).det.dpi);
@@ -328,7 +351,7 @@ function listInbox() {
   fs.mkdirSync(config.inboxDir, { recursive: true });
   return fs
     .readdirSync(config.inboxDir, { withFileTypes: true })
-    .filter((e) => !e.name.startsWith('.') && !e.name.startsWith('_') && e.name !== '@eaDir' && e.name !== '#recycle')
+    .filter((e) => !e.name.startsWith('.') && !e.name.startsWith('_') && !SKIP.has(e.name) && !e.isSymbolicLink())
     .map((e) => {
       const p = path.join(config.inboxDir, e.name);
       const st = fs.statSync(p);

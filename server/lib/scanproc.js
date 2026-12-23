@@ -240,6 +240,7 @@ function typeOf(d) {
 async function cutStraight(input, rect, { turn = 0, inset = null, size = null } = {}) {
   const src = await load(input);
   // detection runs at 150 dpi, so trim 0.3 mm to keep the glass out of the edges
+  const refine = inset === null;
   if (inset === null) inset = Math.round(src.dpi * 0.012);
   const phi = -rect.angle; // sharp turns clockwise; undo the item's own turn
   const rad = (phi * Math.PI) / 180;
@@ -256,13 +257,58 @@ async function cutStraight(input, rect, { turn = 0, inset = null, size = null } 
   const dy = rect.cy - src.height / 2;
   const nx = c * dx - sn * dy + info.width / 2;
   const ny = sn * dx + c * dy + info.height / 2;
-  const left = Math.max(0, Math.round(nx - rw / 2));
-  const top = Math.max(0, Math.round(ny - rh / 2));
-  const ew = Math.min(rw, info.width - left);
-  const eh = Math.min(rh, info.height - top);
+  // an item that runs off the glass: pad with white so its centre stays in the middle
+  const x0 = Math.round(nx - rw / 2);
+  const y0 = Math.round(ny - rh / 2);
+  const padL = Math.max(0, -x0);
+  const padT = Math.max(0, -y0);
+  const padR = Math.max(0, x0 + rw - info.width);
+  const padB = Math.max(0, y0 + rh - info.height);
+  const left = Math.max(0, x0);
+  const top = Math.max(0, y0);
+  const ew = Math.min(rw - padL - padR, info.width - left);
+  const eh = Math.min(rh - padT - padB, info.height - top);
   let out = sharp(rotated.data, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: false }).extract({ left, top, width: ew, height: eh });
+  if (padL || padT || padR || padB) {
+    out = sharp(await out.png({ compressionLevel: 1 }).toBuffer(), { limitInputPixels: false }).extend({ left: padL, top: padT, right: padR, bottom: padB, background: '#ffffff' });
+  }
+  if (refine) out = sharp(await trimLid(await out.png({ compressionLevel: 1 }).toBuffer(), src.dpi), { limitInputPixels: false });
   if (turn % 360) out = sharp(await out.png({ compressionLevel: 1 }).toBuffer(), { limitInputPixels: false }).rotate(turn % 360);
   return out.png({ compressionLevel: 1 }).toBuffer();
+}
+
+/**
+ * Removes a sliver of scanner lid along the edges, at full resolution: lines that are almost white,
+ * clearly brighter than the item 2 mm further in. At most 0.8 mm per side, so a white print stays.
+ */
+async function trimLid(buf, dpi) {
+  const { data, info } = await sharp(buf, { limitInputPixels: false }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width;
+  const H = info.height;
+  const max = Math.round((dpi / 25.4) * 0.8);
+  const ref = Math.round((dpi / 25.4) * 2);
+  if (W < 4 * ref || H < 4 * ref) return buf;
+  // share of lid-white pixels on one line, leaving out the corners
+  const whiteShare = (horizontal, k) => {
+    const n = horizontal ? W : H;
+    const a = Math.round(n * 0.05);
+    const b = n - a;
+    let white = 0;
+    for (let i = a; i < b; i++) if ((horizontal ? data[k * W + i] : data[i * W + k]) > 200) white++;
+    return white / (b - a);
+  };
+  const cut = (horizontal, from, step) => {
+    const inner = whiteShare(horizontal, from + step * ref);
+    let last = 0;
+    for (let k = 0; k < max; k++) if (whiteShare(horizontal, from + step * k) > Math.max(0.03, inner + 0.03)) last = k + 1;
+    return last;
+  };
+  const top = cut(true, 0, 1);
+  const bottom = cut(true, H - 1, -1);
+  const left = cut(false, 0, 1);
+  const right = cut(false, W - 1, -1);
+  if (!top && !bottom && !left && !right) return buf;
+  return sharp(buf, { limitInputPixels: false }).extract({ left, top, width: W - left - right, height: H - top - bottom }).png({ compressionLevel: 1 }).toBuffer();
 }
 
 /** Runs tesseract on an image buffer. Returns the recognised words with their confidence. */
@@ -522,6 +568,115 @@ function norm180(a) {
   return +x.toFixed(2);
 }
 
+/**
+ * The centre of a disc from its centre hole: a bright round blob of 1.2–1.8 cm on the dark hub.
+ * The outline of the item is not used: a shadow, a line or a cut-off edge moves it, the hole does not.
+ * Returns { x, y } in full-size pixels, or null.
+ */
+async function findHub(input, rect) {
+  const cv = await opencv();
+  const src = await load(input);
+  const pxcm = src.dpi / 2.54;
+  // look within 3 cm of the outline's centre, at the working resolution
+  const half = Math.round(3 * pxcm);
+  const left = Math.max(0, Math.round(rect.cx - half));
+  const top = Math.max(0, Math.round(rect.cy - half));
+  const width = Math.min(src.width - left, 2 * half);
+  const height = Math.min(src.height - top, 2 * half);
+  if (width < pxcm || height < pxcm) return null;
+  const s = WORK_DPI / src.dpi;
+  const w = Math.max(1, Math.round(width * s));
+  const h = Math.max(1, Math.round(height * s));
+  const { data } = await sharp(src.input, { limitInputPixels: false }).extract({ left, top, width, height }).resize(w, h).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const wpx = WORK_DPI / 2.54;
+  const mats = [];
+  const keep = (m) => (mats.push(m), m);
+  try {
+    const grey = keep(cv.matFromArray(h, w, cv.CV_8UC1, data));
+    const g = keep(new cv.Mat());
+    cv.GaussianBlur(grey, g, new cv.Size(5, 5), 0);
+    const bin = keep(new cv.Mat());
+    cv.threshold(g, bin, 200, 255, cv.THRESH_BINARY);
+    const labels = keep(new cv.Mat());
+    const stats = keep(new cv.Mat());
+    const cents = keep(new cv.Mat());
+    const n = cv.connectedComponentsWithStats(bin, labels, stats, cents, 8, cv.CV_32S);
+    let best = null;
+    let near = null;
+    const gd = g.data;
+    for (let i = 1; i < n; i++) {
+      const bw = stats.intAt(i, cv.CC_STAT_WIDTH);
+      const bh = stats.intAt(i, cv.CC_STAT_HEIGHT);
+      const area = stats.intAt(i, cv.CC_STAT_AREA);
+      const d = (bw + bh) / 2 / wpx;
+      if (d < 1.2 || d > 1.8 || bw / bh < 0.8 || bw / bh > 1.25 || area / (bw * bh) < 0.7) continue;
+      const cx = cents.doubleAt(i, 0);
+      const cy = cents.doubleAt(i, 1);
+      // the hub around the hole is dark: count dark pixels on a ring 1.0–1.6 cm from the centre
+      let dark = 0;
+      let all = 0;
+      for (let a = 0; a < 360; a += 3) {
+        for (let r = 1.0; r <= 1.6; r += 0.1) {
+          const x = Math.round(cx + Math.cos((a * Math.PI) / 180) * r * wpx);
+          const y = Math.round(cy + Math.sin((a * Math.PI) / 180) * r * wpx);
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          all++;
+          if (gd[y * w + x] < 110) dark++;
+        }
+      }
+      const share = all ? dark / all : 0;
+      if (share > 0.3 && (!best || share > best.share)) best = { cx, cy, share };
+      // a light or clear hub: a round hole close to the outline's centre will do
+      const off = Math.hypot(cx - (rect.cx - left) * s, cy - (rect.cy - top) * s) / wpx;
+      if (off < 0.6 && (!near || off < near.off)) near = { cx, cy, share, off };
+    }
+    if (!best) best = near;
+    if (!best) return null;
+    const coarse = { x: left + best.cx / s, y: top + best.cy / s };
+    const fine = await refineHole(src, coarse, pxcm).catch(() => null);
+    return { ...(fine || coarse), sure: best.share };
+  } finally {
+    for (const m of mats) m.delete();
+  }
+}
+
+/** The centre of the hole at full resolution: the centroid of the bright area that holds the coarse centre. */
+async function refineHole(src, c, pxcm) {
+  const half = Math.round(1.2 * pxcm);
+  const left = Math.max(0, Math.round(c.x - half));
+  const top = Math.max(0, Math.round(c.y - half));
+  const width = Math.min(src.width - left, 2 * half);
+  const height = Math.min(src.height - top, 2 * half);
+  const { data } = await sharp(src.input, { limitInputPixels: false }).extract({ left, top, width, height }).greyscale().blur(1).raw().toBuffer({ resolveWithObject: true });
+  const sx = Math.round(c.x - left);
+  const sy = Math.round(c.y - top);
+  if (data[sy * width + sx] < 200) return null;
+  const seen = new Uint8Array(width * height);
+  const stack = [sy * width + sx];
+  seen[stack[0]] = 1;
+  let n = 0;
+  let mx = 0;
+  let my = 0;
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % width;
+    const y = (i - x) / width;
+    n++; mx += x; my += y;
+    for (const j of [i - 1, i + 1, i - width, i + width]) {
+      if (j < 0 || j >= data.length || seen[j]) continue;
+      if ((j % width === 0 && x === width - 1) || (x === 0 && j === i - 1)) continue;
+      seen[j] = 1;
+      if (data[j] >= 200) stack.push(j);
+    }
+  }
+  const d = 2 * Math.sqrt(n / Math.PI) / pxcm;
+  if (d < 1.2 || d > 1.8) return null; // ran into a light hub: keep the coarse centre
+  return { x: left + mx / n, y: top + my / n };
+}
+
+/** The disc radius used for the cut-out: 6.0 cm (measured 6.0 cm from the hole on real discs). */
+const DISC_RADIUS_CM = 6.0;
+
 /** Turns a square disc image about its centre, keeping the size. */
 async function turnDisc(buf, angle) {
   if (!angle) return buf;
@@ -555,6 +710,7 @@ function pairByOrder(total, i) {
 async function bookletPages(sheets, log = () => {}) {
   const total = sheets.length * 2;
   const sides = [];
+  const warnings = [];
   for (const [i, sh] of sheets.entries()) {
     log(`Booklet sheet ${i + 1} of ${sheets.length}`);
     // lay the sheet landscape first, then let the text decide between that and upside down
@@ -569,7 +725,11 @@ async function bookletPages(sheets, log = () => {}) {
     const halfW = Math.floor(meta.width / 2);
     const left = await sharp(img).extract({ left: 0, top: 0, width: halfW, height: meta.height }).png({ compressionLevel: 1 }).toBuffer();
     const right = await sharp(img).extract({ left: halfW, top: 0, width: meta.width - halfW, height: meta.height }).png({ compressionLevel: 1 }).toBuffer();
-    const known = (await hasOcr()) ? { left: await pageNumbers(left, total), right: await pageNumbers(right, total) } : { left: [], right: [] };
+    // read numbers up to twice the expected count: a number above the count means sheets are missing
+    const read = (await hasOcr()) ? { left: await pageNumbers(left, total * 2), right: await pageNumbers(right, total * 2) } : { left: [], right: [] };
+    const tooHigh = [...read.left, ...read.right].filter((n) => n > total);
+    if (tooHigh.length) warnings.push(`Page ${Math.max(...tooHigh)} was read, but ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} hold only ${total} pages: a sheet may be missing. Check the page order.`);
+    const known = { left: read.left.filter((n) => n <= total), right: read.right.filter((n) => n <= total) };
     sides.push({ i, sh, turn, left, right, pair: pairFor(total, known), sure: up.sure });
   }
   // sides without readable numbers take the pairs nobody claimed, in scan order
@@ -577,21 +737,26 @@ async function bookletPages(sheets, log = () => {}) {
   for (const s of sides) {
     if (s.pair && !taken.has(s.pair.right)) taken.add(s.pair.right);
     else s.pair = null;
+    s.numbered = !!s.pair;
   }
   const free = [];
   for (let i = 0; i < sides.length; i++) {
     const p = pairByOrder(total, i);
     if (!taken.has(p.right)) free.push(p);
   }
+  const guessed = sides.filter((s) => !s.pair).length;
   for (const s of sides) if (!s.pair) s.pair = free.shift() || pairByOrder(total, s.i);
+  if (guessed) warnings.push(`On ${guessed} of ${sides.length} sheet sides no page number could be read: their pages are put in scan order. Check the page order.`);
   const pages = [];
   for (const s of sides) {
     for (const [half, buf, page] of [['left', s.left, s.pair.left], ['right', s.right, s.pair.right]]) {
       const grey = await isMonochrome(buf);
-      pages.push({ page, buffer: buf, grey, file: s.sh.file, proc: { type: 'booklet_sheet', rect: s.sh.det.rect, turn: s.turn, half, grey, sure: s.sure } });
+      pages.push({ page, buffer: buf, grey, file: s.sh.file, proc: { type: 'booklet_sheet', rect: s.sh.det.rect, turn: s.turn, half, grey, sure: s.sure && !!s.numbered } });
     }
   }
-  return pages.sort((a, b) => a.page - b.page);
+  pages.sort((a, b) => a.page - b.page);
+  pages.warnings = warnings;
+  return pages;
 }
 
 /**
@@ -605,6 +770,13 @@ async function render(file, proc) {
     return (proc.turn ? img.rotate(proc.turn) : img).png({ compressionLevel: 1 }).toBuffer();
   }
   if (proc.type === 'disc' || proc.type === 'disc_bottom') {
+    if (proc.centre) {
+      // a square of the disc's real size around the centre hole
+      const src = await load(file);
+      const d = Math.round(2 * DISC_RADIUS_CM * (src.dpi / 2.54));
+      const square = await cutStraight(file, { cx: proc.centre.x, cy: proc.centre.y, w: d, h: d, angle: 0 }, { inset: 0, size: { w: d, h: d } });
+      return turnDisc(square, proc.discAngle || 0);
+    }
     const d = Math.round(Math.max(proc.rect.w, proc.rect.h));
     const square = await cutStraight(file, { ...proc.rect, angle: 0 }, { inset: 0, size: { w: d, h: d } });
     return turnDisc(square, proc.discAngle || 0);
@@ -669,6 +841,8 @@ async function frontTurnByBand(buf) {
 async function processSingle(file, det, type, log = () => {}) {
   if (type === 'disc' || type === 'disc_bottom') {
     const proc = { type, rect: det.rect, discAngle: 0 };
+    const hub = await findHub(file, det.rect).catch(() => null);
+    if (hub) proc.centre = { x: +hub.x.toFixed(1), y: +hub.y.toFixed(1) };
     if (type === 'disc') {
       log('Levelling the disc print');
       const square = await render(file, proc);
@@ -697,4 +871,4 @@ function serialFromName(name) {
   return m ? `${m[1]}-${m[2]}${m[3]}` : null;
 }
 
-module.exports = { detect, typeOf, cutStraight, render, processSingle, bookletPages, discAngle, uprightTurn, isMonochrome, pairFor, pairByOrder, serialFromName, hasOcr, opencv };
+module.exports = { findHub, DISC_RADIUS_CM, detect, typeOf, cutStraight, render, processSingle, bookletPages, discAngle, uprightTurn, isMonochrome, pairFor, pairByOrder, serialFromName, hasOcr, opencv };

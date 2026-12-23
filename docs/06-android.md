@@ -18,7 +18,9 @@ NOTE: Android can ask for permission to install apps from this source. Give the 
 
 ## 6.3 Link the app to the vault
 
-NOTE: The phone must be on the same network as the NAS.
+NOTE: The phone must be on the same network as the NAS. For a vault outside your home network, type an `https://` address: the app does not send its key without HTTPS to other addresses.
+
+The app keeps its key encrypted with the Android Keystore.
 
 1. Open the app.
 2. Type the address of the vault, for example `10.0.0.105:8095`.

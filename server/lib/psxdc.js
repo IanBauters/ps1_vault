@@ -28,13 +28,16 @@ function politeFetch(url, as = 'text') {
     const wait = last + DELAY - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     try {
-      const r = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+      const r = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(30000) });
       if (!r.ok) {
         const e = new Error(`PlayStation DataCenter answered ${r.status} for ${url.replace(BASE, '')}`);
         e.status = r.status;
         throw e;
       }
       const buf = Buffer.from(await r.arrayBuffer());
+      // a page is a few hundred KB; anything far larger is not a real page and is not parsed
+      if (as !== 'buffer' && buf.length > 4 * 1024 * 1024) throw new Error(`PlayStation DataCenter sent an unusually large page for ${url.replace(BASE, '')}`);
+      if (buf.length > 40 * 1024 * 1024) throw new Error('PlayStation DataCenter sent a file larger than 40 MB');
       return as === 'buffer' ? buf : new TextDecoder('windows-1252').decode(buf);
     } finally {
       last = Date.now();

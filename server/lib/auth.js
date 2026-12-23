@@ -7,6 +7,36 @@ require('./console'); // the devices table
 const keys = require('./keys');
 
 const PASSWORD = process.env.VAULT_PASSWORD || process.env.APP_PASSWORD || '';
+// No password, the shipped example or a short one: the web interface answers only on the home network.
+// Device keys (console, Mac, phone) are long random secrets and keep working from anywhere.
+const WEAK = !PASSWORD || PASSWORD.trim().toLowerCase() === 'change-me' || PASSWORD.length < 8;
+
+function privateAddress(ip) {
+  let a = String(ip || '').trim().toLowerCase();
+  if (a.startsWith('::ffff:')) a = a.slice(7);
+  if (a === '::1' || a === 'localhost') return true;
+  if (/^(fc|fd)[0-9a-f]{2}:/.test(a) || a.startsWith('fe80:')) return true;
+  const m = a.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const [x, y] = [+m[1], +m[2]];
+  return x === 10 || x === 127 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 169 && y === 254) || (x === 100 && y >= 64 && y <= 127);
+}
+/** The request comes from the home network: the socket address and every forwarded address are private. */
+function fromHome(req) {
+  if (!privateAddress(req.socket?.remoteAddress)) return false;
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const real = req.headers['x-real-ip'] ? [String(req.headers['x-real-ip']).trim()] : [];
+  return [...fwd, ...real].every(privateAddress);
+}
+/** The address used for lockouts and pairing limits: the first forwarded address from a home-network proxy. */
+function clientAddress(req) {
+  const sock = req.socket?.remoteAddress || '';
+  if (privateAddress(sock)) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return sock;
+}
 
 function secret() {
   let s = process.env.VAULT_SECRET || store.setting('session_secret');
@@ -40,6 +70,7 @@ function apiToken() {
 }
 
 const required = () => !!PASSWORD;
+const weak = () => WEAK;
 
 const bearerOf = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
 
@@ -141,6 +172,10 @@ function pairAllowed(ip) {
 const OPEN = ['/', '/index.html', '/api/health', '/api/login', '/favicon.svg', '/icons.svg', '/api/pair/start'];
 
 function middleware(req, res, next) {
+  const bearerFirst = bearerOf(req);
+  if (WEAK && !keys.isDeviceKey(bearerFirst) && !fromHome(req) && req.path !== '/api/health') {
+    return res.status(403).json({ error: 'This vault has no strong password, so it only opens on your home network. Set VAULT_PASSWORD (8 characters or more) in the install task.' });
+  }
   if (OPEN.includes(req.path) || /^\/api\/pair\/[\w-]+$/.test(req.path)) return next();
   const bearer = bearerOf(req);
   if (keys.isDeviceKey(bearer)) {
@@ -159,4 +194,4 @@ function login(res, days = 30) {
   res.cookie('session', token, { httpOnly: true, sameSite: 'lax', maxAge: days * 864e5 });
 }
 
-module.exports = { required, authed, checkPassword, middleware, login, apiToken, rotateApiToken, lockedFor, failed, succeeded, pairAllowed, deviceRoute, usesApiToken };
+module.exports = { weak, fromHome, clientAddress, privateAddress, required, authed, checkPassword, middleware, login, apiToken, rotateApiToken, lockedFor, failed, succeeded, pairAllowed, deviceRoute, usesApiToken };

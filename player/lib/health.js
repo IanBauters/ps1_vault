@@ -100,7 +100,12 @@ class Health {
     if (prev && prev.boot_id === this.bootId) this.events = prev.events || [];
     await this.check();
     this.save(false);
-    this.timer = setInterval(() => this.check().then(() => this.save(false)).catch(() => {}), 10000);
+    // the power state is read every 10 s, but written to the SD card only when it changed,
+    // and otherwise every 5 minutes (that is how close the "ended suddenly" time is)
+    this.lastSaved = Date.now();
+    this.timer = setInterval(() => this.check().then((changed) => {
+      if (changed || Date.now() - this.lastSaved >= 5 * 60000) this.save(false);
+    }).catch(() => {}), 10000);
     this.timer.unref?.();
     return this;
   }
@@ -108,9 +113,10 @@ class Health {
   /** Reads the firmware's power state and notes changes. */
   async check() {
     const p = await this.readPower();
-    if (!p) return;
+    if (!p) return false;
     const was = this.power;
     this.power = p;
+    const changed = !was || was.raw !== p.raw;
     const note = (what, msg) => {
       this.events.push({ at: Date.now(), what });
       if (this.events.length > 30) this.events.splice(0, this.events.length - 30);
@@ -119,6 +125,7 @@ class Health {
     if (p.low_now && !was?.low_now) note('low', `[power] low voltage right now (${p.raw}): the power supply or cable can't keep up`);
     else if (p.low_seen && !was?.low_seen && !p.low_now) note('low', `[power] low voltage happened since the start (${p.raw})`);
     if (p.hot_now && !was?.hot_now) note('hot', `[power] the Pi is hot and slowing down (${p.raw})`);
+    return changed;
   }
 
   /** What the vault and the TV show. */
@@ -134,6 +141,7 @@ class Health {
   }
 
   save(clean) {
+    this.lastSaved = Date.now();
     const data = { boot_id: this.bootId, started: this.started, alive: Date.now(), clean, power: this.power, events: this.events };
     try {
       fs.writeFileSync(this.file + '.tmp', JSON.stringify(data));

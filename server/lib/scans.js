@@ -74,7 +74,7 @@ async function discCutout(input, { tight = false } = {}) {
   const size = Math.min(meta.width, meta.height, 1600);
   const square = await img.resize(size, size, { fit: 'cover' }).toBuffer();
   const r = size / 2;
-  const hole = r * 0.125;
+  const hole = tight ? r * 0.132 : r * 0.125; // 0.79 cm on a 6.0 cm disc: the hole plus its lit edge
   // ring shape: outer circle minus centre hole (even-odd), everything else transparent
   const mask = Buffer.from(
     `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" fill="#fff" d="M ${r} ${r} m -${r - 1} 0 a ${r - 1} ${r - 1} 0 1 0 ${2 * (r - 1)} 0 a ${r - 1} ${r - 1} 0 1 0 -${2 * (r - 1)} 0 Z M ${r} ${r} m -${hole} 0 a ${hole} ${hole} 0 1 0 ${2 * hole} 0 a ${hole} ${hole} 0 1 0 -${2 * hole} 0 Z"/></svg>`
@@ -195,7 +195,7 @@ async function reprocess(scanId, change = {}) {
   proc.checked = true;
   const buffer = await require('./scanproc').render(orig, proc);
   await rewrite(s, buffer, proc);
-  if (s.kind === 'booklet_page') await buildBookletPdf(s.edition_id);
+  if (s.kind === 'booklet_page') bookletLater(s.edition_id);
   return { id: s.id, proc };
 }
 
@@ -231,8 +231,16 @@ async function redoScans(editionId, ctx = { progress() {} }) {
       let type = sp.typeOf(det);
       if (s.kind === 'disc' || s.kind === 'disc_bottom') type = 'disc';
       else if (['front', 'back', 'inlay', 'spine', 'other'].includes(s.kind)) type = type === 'back' || type === 'front' ? type : s.kind === 'back' ? 'back' : 'front';
-      const { buffer, proc } = await sp.processSingle(orig, det, type);
+      let { buffer, proc } = await sp.processSingle(orig, det, type);
       proc.dpi = Math.round(det.dpi);
+      // a turn or angle set by hand on the check screen stays
+      const before = JSON.parse(s.proc);
+      if (before.checked && before.type === proc.type) {
+        if (proc.type === 'disc') proc.discAngle = before.discAngle ?? proc.discAngle;
+        else proc.turn = before.turn ?? proc.turn;
+        proc.checked = true;
+        buffer = await sp.render(orig, proc);
+      }
       if (s.kind === 'disc_bottom') s.kind = 'disc';
       store.run('UPDATE scans SET kind = ? WHERE id = ?', s.kind, s.id);
       await rewrite(s, buffer, proc);
@@ -245,6 +253,7 @@ async function redoScans(editionId, ctx = { progress() {} }) {
   if (hasSheets) {
     const r = await redoBooklet(editionId, { progress: (p, m) => ctx.progress(0.45 + 0.55 * p, m) });
     out.pages = r.pages;
+    out.warnings = r.warnings;
   }
   return out;
 }
@@ -326,7 +335,7 @@ function jpegPdf(pages) {
 }
 
 /** Build booklet.pdf (PDF/A-2b) from the stored booklet pages. Returns the path or null. */
-async function buildBookletPdf(editionId) {
+async function buildBookletPdfNow(editionId) {
   const pages = store.all("SELECT * FROM scans WHERE edition_id = ? AND kind = 'booklet_page' ORDER BY page, id", editionId);
   const dir = edDir(editionId);
   const target = path.join(dir, 'booklet.pdf');
@@ -374,36 +383,69 @@ async function redoBooklet(editionId, ctx = { progress() {} }) {
   const originals = [...new Set(rows.filter((r) => r.kind === 'booklet_page').map((r) => r.original))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   if (!originals.length) throw new Error('This edition has no booklet made from sheet scans');
   const hadFront = rows.some((r) => r.kind === 'front');
-  // keep copies of the originals: deleting the old pages would remove them
-  const tmp = fs.mkdtempSync(path.join(config.tmpDir, 'booklet-'));
+  const oldIds = rows.map((r) => r.id);
+  // The original sheet scans are only read. The new pages refer to the same originals, and the old
+  // pages are removed only after every new page is stored: a failure leaves the old booklet as it was.
+  const sheets = [];
+  const origCache = new Map();
+  for (const [i, o] of originals.entries()) {
+    ctx.progress(0.02 + 0.1 * (i / originals.length), `Measuring sheet ${i + 1} of ${originals.length}`);
+    const file = path.join(dir, 'orig', o);
+    if (!fs.existsSync(file)) throw new Error(`The original scan ${o} is missing`);
+    const det = await sp.detect(file);
+    if (sp.typeOf(det) !== 'booklet_sheet') throw new Error(`${o} does not look like a booklet sheet any more`);
+    sheets.push({ file, det });
+    origCache.set(file, o);
+  }
+  const pages = await sp.bookletPages(sheets, (m) => ctx.progress(0.5, m));
+  const q = oldIds.map(() => '?').join(',') || 'NULL';
+  const offset = store.get(`SELECT MAX(page) AS m FROM scans WHERE edition_id = ? AND kind = 'booklet_page' AND id NOT IN (${q})`, editionId, ...oldIds).m || 0;
+  const added = [];
   try {
-    const sheets = [];
-    for (const [i, o] of originals.entries()) {
-      ctx.progress(0.02 + 0.1 * (i / originals.length), `Measuring sheet ${i + 1} of ${originals.length}`);
-      const copy = path.join(tmp, o);
-      fs.copyFileSync(path.join(dir, 'orig', o), copy);
-      const det = await sp.detect(copy);
-      if (sp.typeOf(det) !== 'booklet_sheet') throw new Error(`${o} does not look like a booklet sheet any more`);
-      sheets.push({ file: copy, det });
-    }
-    const pages = await sp.bookletPages(sheets, (m) => ctx.progress(0.5, m));
-    for (const r of rows) deleteScan(r.id);
-    const offset = store.get("SELECT MAX(page) AS m FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", editionId).m || 0;
-    const origCache = new Map();
     for (const [i, p] of pages.entries()) {
       ctx.progress(0.85 + 0.12 * (i / pages.length), `Saving page ${p.page}`);
       const dpi = Math.round(sheets.find((s) => s.file === p.file).det.dpi);
-      await addProcessed(editionId, p.file, 'booklet_page', offset + p.page, p.buffer, p.proc, { dpi, origCache });
+      added.push(await addProcessed(editionId, p.file, 'booklet_page', offset + p.page, p.buffer, p.proc, { dpi, origCache }));
     }
     const first = pages.find((p) => p.page === 1);
-    if (hadFront && first) await addProcessed(editionId, first.file, 'front', null, first.buffer, { ...first.proc, grey: false, fromBooklet: true }, { dpi: Math.round(sheets[0].det.dpi), origCache });
-    ctx.progress(0.98, 'Making the booklet PDF');
-    await buildBookletPdf(editionId);
-    return { pages: pages.length, sheets: sheets.length };
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    if (hadFront && first) added.push(await addProcessed(editionId, first.file, 'front', null, first.buffer, { ...first.proc, grey: false, fromBooklet: true }, { dpi: Math.round(sheets[0].det.dpi), origCache }));
+  } catch (e) {
+    for (const id of added) deleteScan(id); // the old pages still refer to the originals: they stay
+    throw e;
   }
+  for (const id of oldIds) deleteScan(id);
+  ctx.progress(0.98, 'Making the booklet PDF');
+  await buildBookletPdf(editionId);
+  return { pages: pages.length, sheets: sheets.length, warnings: pages.warnings || [] };
 }
+
+// ---------- one change at a time ----------
+// Changes to one scan run one after the other; the booklet PDF is made in the background,
+// a moment after the last change, one edition at a time.
+const locks = new Map();
+function withLock(key, fn) {
+  const prev = locks.get(key) || Promise.resolve();
+  const p = prev.catch(() => {}).then(fn);
+  const tail = p.catch(() => {});
+  locks.set(key, tail);
+  tail.then(() => { if (locks.get(key) === tail) locks.delete(key); });
+  return p;
+}
+const pdfTimers = new Map();
+function bookletLater(editionId, delay = 1500) {
+  clearTimeout(pdfTimers.get(editionId));
+  pdfTimers.set(editionId, setTimeout(() => {
+    pdfTimers.delete(editionId);
+    withLock(`pdf-${editionId}`, () => buildBookletPdfNow(editionId)).catch((e) => console.log(`[scans] booklet PDF for edition ${editionId}: ${e.message}`));
+  }, delay));
+}
+/** Waits until no booklet PDF is planned or being made for this edition (tests, jobs). */
+async function bookletSettled(editionId) {
+  while (pdfTimers.has(editionId) || locks.has(`pdf-${editionId}`)) await new Promise((r) => setTimeout(r, 50));
+}
+
+/** Makes the booklet PDF now, after any build already running for this edition. */
+const buildBookletPdf = (editionId) => withLock(`pdf-${editionId}`, () => buildBookletPdfNow(editionId));
 
 function deleteScan(id) {
   const s = store.get('SELECT * FROM scans WHERE id = ?', id);
@@ -415,4 +457,4 @@ function deleteScan(id) {
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, redoBooklet, redoScans, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
+module.exports = { withLock, bookletLater, bookletSettled, discCutout, barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, redoBooklet, redoScans, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };

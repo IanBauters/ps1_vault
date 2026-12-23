@@ -10,7 +10,12 @@ OUT="${OUT:-$REPO/out}"
 WORK="${WORK:-/tmp/ps1console-build}"
 BASE_URL="${BASE_URL:-https://downloads.raspberrypi.com/raspios_lite_arm64_latest}"
 CORE_URL="${CORE_URL:-https://buildbot.libretro.com/nightly/linux/aarch64/latest/pcsx_rearmed_libretro.so.zip}"
-AUTOCONFIG_URL="${AUTOCONFIG_URL:-https://github.com/libretro/retroarch-joypad-autoconfig/archive/refs/heads/master.tar.gz}"
+# the joypad files at a fixed commit, so every build gets the same files
+AUTOCONFIG_REF="${AUTOCONFIG_REF:-054056810fc306ab307498511d0c2971cadd7420}"
+AUTOCONFIG_URL="${AUTOCONFIG_URL:-https://github.com/libretro/retroarch-joypad-autoconfig/archive/$AUTOCONFIG_REF.tar.gz}"
+# the core comes from the libretro nightly builds, which have no fixed versions: set CORE_SHA256 to accept
+# only one known file; without it the checksum is written into the image (CORE_SHA256 in /opt/ps1console)
+CORE_SHA256="${CORE_SHA256:-}"
 VERSION="$(node -p "require('$REPO/player/package.json').version")"
 NAME="ps1-console"
 
@@ -51,7 +56,7 @@ echo "::group::Install packages"
 chroot root /bin/bash -euxc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends retroarch nodejs dnsmasq-base parted iw rfkill i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates
+  apt-get install -y --no-install-recommends retroarch nodejs dnsmasq-base parted iw rfkill i2c-tools fonts-dejavu-core cage alsa-utils unzip ca-certificates nftables
   apt-get clean
   rm -rf /var/lib/apt/lists/*
 '
@@ -65,6 +70,9 @@ tar -C "$REPO/player" --exclude=node_modules --exclude=test -cf - . | tar -C "$W
 (cd "$WORK/player" && npm install --omit=dev --no-audit --no-fund --os=linux --cpu=arm64 --libc=glibc)
 cp -a "$WORK/player/." root/opt/ps1console/
 curl -fL --retry 3 -o core.zip "$CORE_URL"
+GOT_SHA="$(sha256sum core.zip | cut -d' ' -f1)"
+if [ -n "$CORE_SHA256" ] && [ "$GOT_SHA" != "$CORE_SHA256" ]; then echo "core.zip checksum $GOT_SHA is not $CORE_SHA256"; exit 1; fi
+echo "$GOT_SHA  pcsx_rearmed_libretro.so.zip ($CORE_URL)" > root/opt/ps1console/CORE_SHA256
 unzip -o core.zip -d root/opt/ps1console/cores
 curl -fL --retry 3 -o autoconfig.tgz "$AUTOCONFIG_URL"
 mkdir -p ac && tar -xzf autoconfig.tgz -C ac
@@ -78,12 +86,17 @@ chmod 0755 root/opt/ps1console/start.sh
 install -m 0755 "$HERE/growdata.sh" root/usr/local/sbin/ps1console-growdata
 install -m 0644 "$HERE/ps1console-growdata.service" root/etc/systemd/system/ps1console-growdata.service
 install -m 0755 "$HERE/selftest.sh" root/usr/local/sbin/ps1console-selftest
+# firewall: the emulator's network commands only from the console itself
+install -m 0644 "$HERE/nftables.conf" root/etc/nftables.conf
+# each console asks for its address with its own network card, not the machine id all copies of this image share
+install -d root/etc/NetworkManager/conf.d
+install -m 0644 "$HERE/dhcp-id.conf" root/etc/NetworkManager/conf.d/ps1console-dhcp-id.conf
 install -m 0644 "$HERE/ps1console-selftest.service" root/etc/systemd/system/ps1console-selftest.service
 echo "::endgroup::"
 
 echo "::group::System settings"
 chroot root /bin/bash -euxc '
-  systemctl enable ps1console.service ps1console-log.timer ps1console-growdata.service ps1console-selftest.service
+  systemctl enable ps1console.service ps1console-log.timer ps1console-growdata.service ps1console-selftest.service nftables.service
   # the TV shows the console, not a login prompt
   # mask, not disable: getty.target starts the tty1 login prompt even when it is disabled
   systemctl mask getty@tty1.service autovt@tty1.service

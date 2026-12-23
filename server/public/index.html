@@ -343,6 +343,7 @@ a.btn { text-decoration: none; }
 .login { height: 100%; display: grid; place-items: center; padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
 .login form { width: min(380px, 100%); background: var(--surface); border-radius: 24px; padding: 32px; box-shadow: var(--shadow); display: grid; gap: 14px; text-align: center; }
 .login h2 { margin: 6px 0 0; font-size: 24px; }
+.weakpw { margin: 0 24px 12px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); font-size: 14px; }
 .login p { margin: 0 0 6px; color: var(--muted); }
 
 .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: #111; color: #fff; padding: 11px 18px; border-radius: 12px; font-size: 13.5px; z-index: 60; box-shadow: 0 10px 30px rgba(0,0,0,.25); max-width: calc(100% - 32px); }
@@ -621,7 +622,7 @@ function startUpload({ url, files, label, fields = {}, onDone }) {
   if (S.uploads.some(u => u.key === key && !u.finished)) { toast(`${label} is already uploading`); return null; }
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => v && fd.append(k, v));
-  files.forEach(p => fd.append('files', p.file, p.path.split('/').pop()));
+  files.forEach(p => fd.append('files', p.file, p.path || p.file.name));
   const u = { id: ++S.uploadSeq, key, label, total: files.reduce((n, p) => n + p.file.size, 0), loaded: 0, finished: false, error: '' };
   S.uploads.push(u);
   renderUploads();
@@ -682,6 +683,7 @@ function shell() {
         <button class="sq primary" data-act="new-game" aria-label="Add game" title="Add game">${ic('plus')}</button>
         <label class="search">${ic('search')}<input id="search" type="search" placeholder="Search titles, serials, barcodes" autocomplete="off" aria-label="Search the vault"></label>
       </header>
+      ${S.weak ? `<div class="weakpw" role="alert">No strong password is set. The vault only opens on your home network. Set VAULT_PASSWORD (8 characters or more) in the install task.</div>` : ''}
       <div class="content" id="view"></div>
     </main>
   </div>`;
@@ -732,6 +734,7 @@ function jobsHTML(list) {
       <span>${j.status === 'done' ? (parts.join(', ') || (j.kind === 'import' ? 'Nothing new' : 'Ready')) : esc(j.message || '')}</span></div>${pill}</div>
       ${j.status === 'running' ? `<div class="progress"><i style="width:${Math.round(j.progress * 100)}%"></i></div>` : ''}
       ${r?.skipped?.length ? `<span style="color:var(--warn)">Skipped: ${r.skipped.map(esc).join('; ')}</span>` : ''}
+      ${r?.warnings?.length ? `<span style="color:var(--warn)">${r.warnings.map(esc).join(" ")}</span>` : ""}
       ${r?.gameId && j.status === 'done' ? `<button class="link" data-act="open-game" data-id="${r.gameId}">Open game</button>` : ''}</div>`;
   }).join('');
 }
@@ -1142,8 +1145,11 @@ const Views = {
           <dt>Version</dt><dd>${esc(APP_NAME)} ${esc(s.version)}${s.build?.commit ? ` <span class="hint mono">· build ${esc(s.build.commit.slice(0, 7))}</span>` : ''}</dd>
           <dt>Data</dt><dd class="mono">${esc(s.data_dir)}</dd>
           <dt>Inbox</dt><dd class="mono">${esc(s.inbox_dir)}</dd>
-          <dt>Password</dt><dd>${s.auth_required ? '<span class="pill good">On</span>' : '<span class="pill bad">Off — set VAULT_PASSWORD</span>'}</dd>
+          <dt>Password</dt><dd>${s.auth_required && !s.weak_password ? '<span class="pill good">On</span>' : s.auth_required ? '<span class="pill bad">Weak — home network only</span>' : '<span class="pill bad">Off — home network only</span>'}</dd>
         </dl></div>
+      <div class="panel"><div class="panel-h"><h3>Database copies</h3></div>
+        <p class="hint" style="margin-top:0">The vault keeps a copy of its database every day, and one before each deletion, in data/backups (the newest 14 of each). Deleted rips and scans stay 30 days in data/trash.</p>
+        <a class="btn soft sm" href="api/settings/backup" download>${ic('download')} Download a copy now</a></div>
 `,
     };
     return tabs + `<div class="set-grid">${panes[tab]}</div>`;
@@ -1280,7 +1286,7 @@ async function deleteFlow(kind, id) {
   if (kind === 'edition' && imp.last) body += `${edName(ed)} is the only edition of ${g.title}, so the whole game goes. `;
   body += parts.length ? `This removes ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')} from the vault.` : 'There is nothing else stored for it.';
   if (imp.shared) body += ` ${imp.shared === 1 ? 'One rip is' : `${imp.shared} rips are`} also used by another edition and stay${imp.shared === 1 ? 's' : ''}.`;
-  body += ' This can’t be undone.';
+  body += ' The files stay 30 days in the bin (data/trash) on the NAS.';
   confirmBox(whole ? `Delete ${g.title}?` : `Delete ${edName(ed)}?`, body, whole ? 'Delete game' : 'Delete edition', async () => {
     await api('DELETE', `api/${kind === 'game' ? 'games' : 'editions'}/${id}`);
     toast(whole ? 'Game deleted' : 'Edition deleted');
@@ -1379,7 +1385,13 @@ function modal({ title, lead = '', fields = [], values = {}, body = '', submit =
 function addConsoleModal() {
   modal({ title: 'Add a device', lead: 'Switch the console on (its TV shows a six-digit code), or open the Mac or phone app and press Link.', submit: 'Add',
     fields: [{ name: 'code', label: 'Six-digit code', placeholder: '123 456', full: true }, { name: 'name', label: 'Name (optional)', placeholder: 'Living room', full: true }],
-    onSubmit: async (v) => { const r = await api('POST', 'api/console/pair', v); closeModal(); toast(`${r.name} is added. It continues by itself in a few seconds.`); render(); } });
+    onSubmit: async (v) => {
+      // first show what the code belongs to, so a code from someone else's device is not added by mistake
+      const p = await api('GET', `api/console/pair/${encodeURIComponent(String(v.code || '').replace(/\D/g, ''))}`);
+      const what = { console: 'a console', mac: 'the Mac app', phone: 'the phone app' }[p.kind] || 'a device';
+      modal({ title: 'Add this device?', lead: esc(`The code belongs to ${what}, named “${p.name}”. Add it to the vault?`), submit: 'Add',
+        onSubmit: async () => { const r = await api('POST', 'api/console/pair', v); closeModal(); toast(`${r.name} is added. It continues by itself in a few seconds.`); render(); } });
+    } });
 }
 function showKeyOnce(name, key) {
   modal({ title: `Key for ${name}`, submit: '',
@@ -1882,6 +1894,14 @@ window.addEventListener('popstate', () => { const [v, id] = location.hash.slice(
 
 function applyTheme() { const t = store.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
 
+function renderBlocked() {
+  closeModal();
+  $('#root').innerHTML = `<div class="login"><form>
+    <span class="logo" style="margin:0 auto;width:56px;height:56px;border-radius:15px">${ic('disc')}</span>
+    <h2>Only on your home network</h2>
+    <p>This vault has no strong password, so it does not open from outside your home network. Set VAULT_PASSWORD in the install task (8 characters or more), then run the task again.</p></form></div>`;
+}
+
 function renderLogin() {
   closeModal();
   $('#root').innerHTML = `<div class="login"><form id="loginForm">
@@ -1902,6 +1922,8 @@ async function boot() {
   applyTheme();
   const h = await fetch('api/health', { credentials: 'same-origin' }).then(r => r.json());
   S.auth = h.auth_required;
+  S.weak = h.weak_password;
+  if (h.blocked) return renderBlocked();
   if (h.auth_required && !h.authenticated) return renderLogin();
   shell();
   if (location.hash) { const [v, id] = location.hash.slice(1).split('/'); S.route = { v, id }; }

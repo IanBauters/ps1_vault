@@ -230,13 +230,16 @@ function listTags() {
 
 // ---------- discs for the console ----------
 function discsFor(editionId) {
+  // the newest CHD job for this edition failed and none is waiting: the console should stop waiting
+  const last = store.get("SELECT status FROM jobs WHERE kind = 'chd' AND json_extract(payload, '$.editionId') = ? ORDER BY id DESC LIMIT 1", editionId);
+  const failed = last?.status === 'failed';
   return store.all(
     'SELECT ed.disc_no, d.id dump_id, d.sbi_file, d.folder, d.total_size FROM edition_discs ed JOIN dumps d ON d.id = ed.dump_id WHERE ed.edition_id = ? ORDER BY ed.disc_no',
     editionId
   ).map((d) => {
     const chd = path.join(config.cacheDir, 'chd', `${d.dump_id}.chd`);
     const ready = fs.existsSync(chd);
-    return { no: d.disc_no, dump_id: d.dump_id, ready, size: ready ? fs.statSync(chd).size : null, sbi: !!d.sbi_file };
+    return { no: d.disc_no, dump_id: d.dump_id, ready, failed: !ready && failed, size: ready ? fs.statSync(chd).size : null, sbi: !!d.sbi_file };
   });
 }
 
@@ -245,8 +248,8 @@ function coverUrl(editionId) {
     "SELECT * FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY CASE source WHEN 'own' THEN 0 ELSE 1 END, id LIMIT 1",
     editionId
   );
-  // the scan's id in the address: a new picture gets a new address, so consoles fetch it again
-  return s ? `/media/scans/${editionId}/${s.file}?v=${s.id}` : null;
+  // a new picture gets a new address, so consoles fetch it again
+  return s ? require('./media').scanUrl(editionId, s.file) : null;
 }
 
 /** What the console should do with a tag it just read. */
@@ -381,6 +384,8 @@ function saveBios(tmpPath, originalName) {
   const md5 = crypto.createHash('md5').update(fs.readFileSync(tmpPath)).digest('hex');
   const same = listBios().find((b) => b.md5 === md5);
   if (same) return { ...same, duplicate: true };
+  // another BIOS under this name: keep both
+  for (let n = 2; fs.existsSync(path.join(biosDir, name)); n++) name = name.replace(/(-\d+)?\.bin$/, `-${n}.bin`);
   fs.copyFileSync(tmpPath, path.join(biosDir, name));
   return listBios().find((b) => b.name === name);
 }

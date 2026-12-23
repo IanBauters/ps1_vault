@@ -87,6 +87,7 @@ class Player extends EventEmitter {
       if (this.settings.intro !== false) setImmediate(() => this.serial(() => this.intro()));
     }
     if (r.known && !['playing', 'loading', 'saving'].includes(this.state)) this.cleanUp(r.known);
+    await this.flushSaves().catch((e) => this.log.warn('[console] could not send waiting saves:', e.message));
     // back to the default player after a while without a disc
     if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && mono() - this.lastActivity > this.settings.reset_minutes * 60000) {
       const def = this.settings.default_player || null;
@@ -261,7 +262,10 @@ class Player extends EventEmitter {
 
     // the vault makes the CHD the first time a game is played on the console
     let discs = r.discs;
+    const waitUntil = mono() + (this.chdWaitMs ?? 20 * 60000);
     while (!discs.every((d) => d.ready)) {
+      if (discs.some((d) => d.failed)) throw new Error('The vault could not get this game ready. Look at Jobs in the vault.');
+      if (mono() > waitUntil) throw new Error('The vault takes too long to get this game ready. Try again later.');
       await loading('Getting it ready for the console, the first time takes a minute…');
       await sleep(3000);
       if (this.disc !== uid) return this.abortLoading();
@@ -297,13 +301,8 @@ class Player extends EventEmitter {
     // this player's saves for this game
     const dirs = this.saveDirs(this.who);
     const base = `ed${ed.id}`;
-    const info = await this.vault.saveInfo(this.who, ed.id);
     const local = { card: path.join(dirs.saves, `${base}.srm`), state: path.join(dirs.states, `${base}.state.auto`) };
-    for (const kind of ['card', 'state']) {
-      if (info[kind]) {
-        if (!fs.existsSync(local[kind]) || sha1File(local[kind]) !== info[kind].sha1) await this.vault.download(`/api/console/saves/${this.who}/${ed.id}/${kind}`, local[kind]);
-      } else fs.rmSync(local[kind], { force: true }); // deleted in the vault: start fresh
-    }
+    await this.syncSaves(this.who, ed.id, local);
     this.game.saved = Object.fromEntries(Object.entries(local).map(([k, f]) => [k, fs.existsSync(f) ? sha1File(f) : null]));
     this.game.local = local;
     if (this.disc !== uid) return this.abortLoading();
@@ -485,22 +484,90 @@ class Player extends EventEmitter {
     return this.showIdle();
   }
 
+  // ---------- saves: the ledger keeps the checksum of each save as the vault last had it ----------
+  // A local save that differs from the ledger was made on this console and is not in the vault yet:
+  // it is never overwritten or deleted, it is sent again until the vault has it.
+  ledgerFile() { return path.join(this.paths.saves, 'synced.json'); }
+  ledger() {
+    if (!this._ledger) {
+      try { this._ledger = JSON.parse(fs.readFileSync(this.ledgerFile(), 'utf8')); } catch { this._ledger = {}; }
+    }
+    return this._ledger;
+  }
+  setLedger(key, sum) {
+    const l = this.ledger();
+    if (sum === undefined) delete l[key]; else l[key] = sum;
+    const tmp = this.ledgerFile() + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(l));
+    fs.renameSync(tmp, this.ledgerFile());
+  }
+
+  /** Before a game: bring the vault's saves to this console, but keep local saves the vault does not have yet. */
+  async syncSaves(playerId, editionId, local) {
+    const info = await this.vault.saveInfo(playerId, editionId);
+    for (const kind of ['card', 'state']) {
+      const key = `${playerId}/${editionId}/${kind}`;
+      const f = local[kind];
+      const have = fs.existsSync(f) ? sha1File(f) : null;
+      const remote = info[kind]?.sha1 || null;
+      const synced = this.ledger()[key];
+      if (have && have === remote) { this.setLedger(key, have); continue; }
+      if (have && synced !== undefined && have !== synced) {
+        // made here, not in the vault yet: send it now, keep it whatever happens
+        await this.sendSave(playerId, editionId, kind, f).catch(() => {});
+        continue;
+      }
+      if (have && synced === undefined) {
+        // no ledger yet (older console version): keep a copy before the vault's save replaces it
+        fs.copyFileSync(f, `${f}.before-${Date.now()}`);
+      }
+      if (remote) {
+        if (await this.vault.download(`/api/console/saves/${playerId}/${editionId}/${kind}`, f)) this.setLedger(key, remote);
+      } else {
+        if (have) fs.renameSync(f, `${f}.removed-${Date.now()}`); // deleted in the vault: start fresh, keep the old file
+        this.setLedger(key, null);
+      }
+    }
+  }
+
+  async sendSave(playerId, editionId, kind, f) {
+    const key = `${playerId}/${editionId}/${kind}`;
+    const buf = fs.readFileSync(f);
+    const sum = require('crypto').createHash('sha1').update(buf).digest('hex');
+    if (this.ledger()[key] === sum) return true;
+    await this.vault.putSave(playerId, editionId, kind, buf);
+    this.setLedger(key, sum);
+    return true;
+  }
+
   async uploadSaves(g) {
     for (const kind of ['card', 'state']) {
       const f = g.local?.[kind];
       if (!f || !fs.existsSync(f)) continue;
-      const sum = sha1File(f);
-      if (sum === g.saved?.[kind]) continue;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await this.vault.putSave(g.player, g.edition.id, kind, fs.readFileSync(f));
+          await this.sendSave(g.player, g.edition.id, kind, f);
           break;
         } catch (e) {
-          this.log.warn(`[console] save upload failed (${kind}):`, e.message);
-          await sleep(2000);
+          this.log.warn(`[console] save upload failed (${kind}), it stays on the console and is sent later:`, e.message);
+          await sleep(this.retryMs ?? 2000);
         }
       }
     }
+  }
+
+  /** Send every save that is on this console but not in the vault yet (called with each heartbeat). */
+  async flushSaves() {
+    if (this.state === 'playing' || this.state === 'loading' || this.state === 'saving') return 0;
+    let sent = 0;
+    for (const [key, synced] of Object.entries(this.ledger())) {
+      const [pid, eid, kind] = key.split('/');
+      const dirs = this.saveDirs(pid);
+      const f = kind === 'card' ? path.join(dirs.saves, `ed${eid}.srm`) : path.join(dirs.states, `ed${eid}.state.auto`);
+      if (!fs.existsSync(f) || sha1File(f) === synced) continue;
+      try { await this.sendSave(Number(pid), Number(eid), kind, f); sent++; } catch { return sent; }
+    }
+    return sent;
   }
 
   /** The emulator stopped without us asking (it crashed, or someone found a way to quit). */

@@ -8,10 +8,10 @@ This documentation applies to these versions:
 
 | Component | Version |
 |---|---|
-| Vault (Docker image) | 0.10.5 |
-| Disc console (Raspberry Pi) | 0.5.1 |
+| Vault (Docker image) | 0.10.6 |
+| Disc console (Raspberry Pi) | 0.5.2 |
 | PS1 Disc Tool (Mac) | 0.2.4 |
-| PS1 Vault (Android) | 0.3.1 |
+| PS1 Vault (Android) | 0.3.2 |
 
 ## Documents
 

@@ -100,10 +100,12 @@ The vault keeps the memory card saves and the last save state of each player and
 - When you remove the disc, the console saves the game.
 - When you put the disc back, the game continues from that point.
 - You can download each memory card from **Play** > **Saves** and use it in DuckStation.
+- If the console cannot send a save to the vault (for example, the Wi-Fi is off), it keeps the save. It sends the save again every minute, and before the next game. The save of the vault does not replace a save that the vault does not have yet.
+- When a save is deleted in the vault, the console moves its copy aside (the name ends in `.removed-` and a time). It does not delete it.
 
 ## 5.9 Games on the SD card
 
-The first time you play a game, the vault makes a CHD file. The console copies it to the SD card. When the card is full, the console deletes the games that you played longest ago. The games stay in the vault.
+The first time you play a game, the vault makes a CHD file. The console copies it to the SD card. The vault makes CHD files for the console before other jobs. If the CHD file is not ready after 20 minutes, or the job fails, the TV shows a message. Put the disc on the reader again to try again. When the card is full, the console deletes the games that you played longest ago. The games stay in the vault.
 
 ## 5.10 Sony intro at power-on
 
@@ -128,6 +130,10 @@ The new setting applies at the next power-on.
 - The settings, the games and the updates are on a separate data partition.
 - When the vault gets a new version, the console updates itself when it is not in use.
 - The console installs only updates with a valid signature. Refer to chapter 7.
+- From image 0.5.2: an update can stop within one minute at three starts in sequence. Then the console moves it to `/data/app.bad` and starts the version of the image. The next update from the vault installs again.
+- From image 0.5.2: the console asks for its network address with the address of its network card. Two consoles from the same image get different addresses.
+- The console writes its power state to the SD card when it changes, and else every 5 minutes. The time of a sudden stop is correct to 5 minutes.
+- The Wi-Fi country comes from `wifi_country` in `ps1console.txt` (default `BE`).
 
 ## 5.12 Problems and corrective actions
 

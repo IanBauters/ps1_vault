@@ -1,6 +1,7 @@
 // Manual texts in ASD-STE100 (Simplified Technical English), one section per booklet page.
 // The texts live in the vault's database only. They are not part of the source code.
 'use strict';
+const media = require('./media');
 const store = require('./db');
 
 const MAX = 512 * 1024;
@@ -76,8 +77,8 @@ function forPhone(editionId) {
     const t = textFor.get(no);
     return {
       page: no,
-      image: `/media/scans/${editionId}/${r.file}`,
-      thumb: `/media/scans/${editionId}/${r.file.replace(/(\.\w+)$/, '_t$1')}`,
+      image: media.scanUrl(editionId, r.file),
+      thumb: media.scanUrl(editionId, r.file, { thumb: true }),
       width: r.width,
       height: r.height,
       title: t?.title || '',

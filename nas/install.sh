@@ -8,7 +8,7 @@ IMAGE="ghcr.io/ianbauters/ps1_vault:latest"
 NAME="ps1_vault"
 PORT="8095"
 BASE="/volume1/docker/ps1_vault"
-PASSWORD="change-me"   # the password for the web interface
+PASSWORD=""   # the password for the web interface: 8 characters or more. Empty or change-me = home network only.
 
 mkdir -p "$BASE/data" "$BASE/inbox"
 

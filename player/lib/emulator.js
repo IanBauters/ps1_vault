@@ -24,7 +24,7 @@ function hdmiDevice(cards = null) {
 }
 
 /** RetroArch settings for a kiosk: no menu, saves where we say, quits when asked over the network. */
-function baseConfig({ systemDir, assetsDir }) {
+function baseConfig({ systemDir, assetsDir, cmdPort = CMD_PORT }) {
   const lines = {
     video_fullscreen: 'true',
     video_vsync: 'true',
@@ -43,7 +43,8 @@ function baseConfig({ systemDir, assetsDir }) {
     quit_press_twice: 'false',
     quit_on_close_content: '1',
     network_cmd_enable: 'true',
-    network_cmd_port: String(CMD_PORT),
+    // a new port for every start (and the firewall on the image keeps it to the console itself)
+    network_cmd_port: String(cmdPort),
     savestate_auto_save: 'true',
     savestate_auto_load: 'true',
     savestate_auto_index: 'false',
@@ -69,6 +70,9 @@ function baseConfig({ systemDir, assetsDir }) {
     video_font_enable: 'true',
     log_verbosity: 'true',
     core_options_path: path.join(path.dirname(systemDir), 'retroarch-core-options.cfg'),
+    // one options file for the core: newer RetroArch otherwise prefers a per-core file of its own
+    global_core_options: 'true',
+    game_specific_options: 'false',
   };
   if (assetsDir) {
     lines.joypad_autoconfig_dir = path.join(assetsDir, 'autoconfig');
@@ -87,6 +91,7 @@ const CORE_OPTIONS = [
 ].join('\n') + '\n';
 
 function sendCommand(cmd, port = CMD_PORT) {
+  if (!port) return Promise.resolve();
   return new Promise((resolve) => {
     const s = dgram.createSocket('udp4');
     s.send(Buffer.from(cmd), port, '127.0.0.1', () => {
@@ -111,9 +116,11 @@ class Emulator extends EventEmitter {
   writeConfig() {
     fs.mkdirSync(this.configDir, { recursive: true });
     fs.mkdirSync(this.systemDir, { recursive: true });
+    this.cmdPort = 20000 + Math.floor(Math.random() * 40000);
     fs.writeFileSync(path.join(this.configDir, 'retroarch.cfg'), baseConfig(this));
-    const opts = path.join(path.dirname(this.systemDir), 'retroarch-core-options.cfg');
-    if (!fs.existsSync(opts)) fs.writeFileSync(opts, CORE_OPTIONS);
+    // written every start, so a newer console version's settings always reach the core
+    fs.writeFileSync(path.join(path.dirname(this.systemDir), 'retroarch-core-options.cfg'), CORE_OPTIONS);
+    for (const d of ['PCSX-ReARMed', 'PCSX ReARMed']) fs.rmSync(path.join(this.configDir, 'config', d), { recursive: true, force: true });
   }
   get running() {
     return !!this.proc;
@@ -194,8 +201,9 @@ class Emulator extends EventEmitter {
     const p = this.proc;
     if (!p) return;
     this.stopping = true;
-    const gone = new Promise((r) => p.once('exit', r));
-    await sendCommand('QUIT');
+    // the process may already have ended between the check above and now
+    const gone = p.exitCode !== null || p.signalCode !== null ? Promise.resolve() : new Promise((r) => p.once('exit', r));
+    await sendCommand('QUIT', this.cmdPort);
     let t = await Promise.race([gone.then(() => 'exit'), new Promise((r) => setTimeout(() => r('wait'), timeout / 2))]);
     if (t !== 'exit') {
       p.kill('SIGTERM');
@@ -206,10 +214,10 @@ class Emulator extends EventEmitter {
     this.stopping = false;
   }
   pauseToggle() {
-    return sendCommand('PAUSE_TOGGLE');
+    return sendCommand('PAUSE_TOGGLE', this.cmdPort);
   }
   message(text) {
-    return sendCommand(`SHOW_MSG ${text}`);
+    return sendCommand(`SHOW_MSG ${text}`, this.cmdPort);
   }
 }
 

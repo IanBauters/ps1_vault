@@ -2,6 +2,58 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.6, console 0.5.2, Android app 0.3.2
+
+These changes come from the full security and quality audit of 23 December 2026.
+
+Data safety:
+
+- Console: The console does not lose a save when it cannot reach the vault. It keeps the save and sends it later. Before, the older save of the vault replaced it at the next start.
+- Vault: A new rip of a disc that is already in the vault replaces the old rip when it is better (refer to 3.2). Before, the vault kept the old rip when only the first track was the same.
+- Vault: **Make the booklet again** does not delete the original sheet scans when it fails. The old pages stay until all new pages are ready.
+- Vault: Deleted rips, scans and saves go to the bin (`data/trash`) for 30 days. The vault makes a copy of its database each day and before each deletion (refer to 3.11).
+- Vault: A disc copy that fails half-way does not leave a half-imported disc.
+- Vault: Changing a scan to or from **Disc** keeps the original until the new scan is ready.
+
+Security:
+
+- Vault: Without a strong password (8 characters or more, not `change-me`), the web interface opens only on your home network. Consoles and apps keep working (refer to 7.2).
+- Vault: `/api/health` shows the version only after you sign in. New security headers stop other sites from showing the vault in a frame.
+- Vault: **Add device** shows the type and the name of the device before you add it. One address can ask for 3 codes at most.
+- Vault: The importer does not follow links and does not import Synology folders. It does not unpack archives that are too large.
+- Vault: Error messages do not show paths or database errors.
+- Console: The TV code of the settings page has a growing pause after 5 incorrect codes, and a maximum of 6 codes each hour.
+- Console: `/api/status` does not show players, games or tags.
+- Console: The command port of the emulator changes for each game. New images have a firewall for it (refer to 7.6.1).
+- Android app: The key is encrypted with the Android Keystore. The app sends it without HTTPS only to home network addresses.
+
+Scans:
+
+- Vault: The disc cut-out is a circle of 6.0 cm around the centre hole. Before, a shadow or a line next to the disc moved the cut-out by up to 5 mm.
+- Vault: The vault removes the thin strip of the lid along the edges of fronts, backs and booklet pages, at full resolution.
+- Vault: New images get a new address, so the browser, the phone and the console show a scan that was made again. Before, they showed the old image for up to 7 days.
+- Vault: The booklet PDF is made in the background. A turn or a page move does not wait for it.
+- Vault: The job shows a warning when page numbers are missing or a sheet is possibly missing.
+- Vault: **Process all scans again** keeps the turns and the disc angles that you set by hand.
+
+Other:
+
+- Vault: Serials are kept in one form (SCES-03235) everywhere. Existing serials are changed one time.
+- Vault: Folders in an upload stay. File names with accents (é, ë) stay correct.
+- Vault: The console lane: a console does not wait for an import or a booklet. Waiting jobs start again after a restart.
+- Vault: PSP files are made on a separate thread. The vault answers during the compression.
+- Vault: Requests to other sites stop after 30 seconds. Redump lists come over HTTPS when possible.
+- Vault: Checks on fields: an empty title, an incorrect serial, an unknown game, a scan type and a page number.
+- Vault: The library page needs three database queries instead of three for each game.
+- Vault: A BIOS with a name that is already used, but other contents, is kept under a new name.
+- Vault: The BIN/CUE download stops with a message when the files of a disc are missing.
+- Console: The core options are written at each start, as one file for the core. This can correct the black intro.
+- Console: The console does not wait forever for a game that the vault cannot make ready.
+- Console: Fewer writes to the SD card: the power state is written when it changes, else every 5 minutes.
+- Console: The Wi-Fi country comes from `ps1console.txt`.
+- Image: The joypad files come from a fixed version. The checksum of the emulator core is in the image.
+- Image: An update that stops at start three times is set aside. Two consoles from one image get different addresses.
+
 ## 2026-12-23: Vault 0.10.5
 
 - Vault: A thin line that touches an item (the edge of the glass, a shadow) does not make the crop larger. Before, the crop of some backs had a strip of the scanner lid and an incorrect angle.

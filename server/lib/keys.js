@@ -104,16 +104,27 @@ function prune() {
 }
 
 /** The console asks to be paired: it gets a code to show on the TV and a secret to poll with. */
-function startPairing(name, kind = 'console') {
+function startPairing(name, kind = 'console', from = '') {
   prune();
-  if (pairings.size >= 20) throw err('Too many consoles waiting to be added, try again in a few minutes', 429);
+  // a few waiting per address, so one machine cannot take every place
+  if ([...pairings.values()].filter((p) => p.from === from && !p.key).length >= 3) throw err('This device already waits to be added, try again in a few minutes', 429);
+  if (pairings.size >= 100) throw err('Too many devices waiting to be added, try again in a few minutes', 429);
   let code;
   do code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
   while ([...pairings.values()].some((p) => p.code === code));
   const id = crypto.randomBytes(9).toString('base64url');
   const secret = crypto.randomBytes(24).toString('base64url');
-  pairings.set(id, { code, secret, kind: kindOf(kind), name: String(name || 'Console').slice(0, 40), expires: Date.now() + PAIR_MS, key: null, attempts: 0 });
+  pairings.set(id, { code, secret, kind: kindOf(kind), name: String(name || 'Console').slice(0, 40), expires: Date.now() + PAIR_MS, key: null, attempts: 0, from });
   return { id, secret, code, expires_in: PAIR_MS / 1000 };
+}
+
+/** What a code belongs to, shown before it is added: a console, the Mac app or the phone app, and its name. */
+function previewPairing(code) {
+  prune();
+  const c = String(code || '').replace(/\D/g, '');
+  const p = [...pairings.values()].find((x) => x.code === c && !x.key);
+  if (!p) throw err('That code isn’t (or no longer) on a device. Check the screen: codes change every 10 minutes.', 404);
+  return { kind: p.kind, name: p.name };
 }
 
 /** You type the TV's code in the vault. */
@@ -145,4 +156,4 @@ function pollPairing(id, secret) {
   return { status: 'done', key: p.key, name: p.name };
 }
 
-module.exports = { KINDS, create, check, isDeviceKey, list, get, rename, renew, revoke, startPairing, approvePairing, pollPairing, PREFIX };
+module.exports = { KINDS, create, check, isDeviceKey, list, get, rename, renew, revoke, startPairing, previewPairing, approvePairing, pollPairing, PREFIX };

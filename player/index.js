@@ -42,6 +42,8 @@ async function main() {
   process.on('SIGTERM', stopCleanly);
   process.on('SIGINT', stopCleanly);
   await ensureSystem().catch((e) => console.warn('[system]', e.message));
+  // running for a minute: this copy works, start.sh may keep starting it
+  if (process.env.PS1CONSOLE_FAILS) setTimeout(() => fs.rmSync(process.env.PS1CONSOLE_FAILS, { force: true }), 60000).unref();
   const boot = await cfg.applyBootFile().catch((e) => ({ error: e.message }));
   console.log(`[console] PS1 Vault console ${VERSION}`, boot);
   const paths = cfg.paths();
@@ -380,9 +382,16 @@ ${hot ? `<label for="n">Console name</label><input id="n" name="console_name" va
     res.end(html);
   };
 
+  // codes are limited: after a code is used up by wrong tries, the next one waits longer (30 s, 1 min, 2 min … 15 min),
+  // and at most 6 codes an hour are shown, so guessing over the network takes years
+  const pinGuard = { wait: 0, until: 0, shown: [] };
   const showPin = async () => {
     if (state.pin && state.pin.expires > Date.now()) return true;
     if (['playing', 'loading', 'saving'].includes(player.state) || state.pairing) return false;
+    const now = Date.now();
+    pinGuard.shown = pinGuard.shown.filter((t) => now - t < 3600e3);
+    if (pinGuard.until > now || pinGuard.shown.length >= 6) return 'wait';
+    pinGuard.shown.push(now);
     const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
     state.pin = { code, expires: Date.now() + PIN_MS, tries: 0 };
     await screen.show({ kind: 'pin', code });
@@ -407,15 +416,21 @@ ${hot ? `<label for="n">Console name</label><input id="n" name="console_name" va
         const f = await readBody(req);
         if (!f.code) {
           const ok = await showPin();
+          if (ok === 'wait') return send(res, shell(title, `<h1>${esc(title)}</h1><p class="msg warn">Too many wrong codes. Wait a few minutes, then try again.</p><p><a href="/">Back</a></p>`));
           return send(res, shell(title, `<h1>${esc(title)}</h1>${ok ? `<div class="p"><h2>Code on the TV</h2><p class="hint">Type the six digits the TV shows now.</p>
 <form method="post" action="/unlock"><input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus><button>Continue</button></form></div>` : '<p class="msg warn">Stop the game first: the TV is busy.</p><p><a href="/">Back</a></p>'}`));
         }
         const p = state.pin;
         if (!p || p.expires < Date.now()) return send(res, shell(title, `<h1>${esc(title)}</h1><p class="msg warn">That code has expired.</p><form method="post" action="/unlock"><button>Show a new code</button></form>`));
         if (!same(String(f.code).replace(/\D/g, ''), p.code)) {
-          if (++p.tries >= 5) await closePin();
+          if (++p.tries >= 5) {
+            pinGuard.wait = Math.min(15 * 60e3, pinGuard.wait ? pinGuard.wait * 2 : 30e3);
+            pinGuard.until = Date.now() + pinGuard.wait;
+            await closePin();
+          }
           return send(res, shell(title, `<h1>${esc(title)}</h1><p class="msg warn">That isn’t the code on the TV.</p>${state.pin ? `<form method="post" action="/unlock"><input class="code" name="code" inputmode="numeric" maxlength="7" autofocus><button>Try again</button></form>` : '<form method="post" action="/unlock"><button>Show a new code</button></form>'}`));
         }
+        pinGuard.wait = 0;
         await closePin();
         const t = newSession();
         return send(res, shell(title, `<h1>${esc(title)}</h1>${settingsForm(t)}`), { 'set-cookie': cookie(t) });
@@ -445,7 +460,7 @@ ${hot ? `<label for="n">Console name</label><input id="n" name="console_name" va
           await network.stopHotspot();
           state.hotspot = null;
           try {
-            await applyWifi(ssid, f.wifi_password || '', 'BE');
+            await applyWifi(ssid, f.wifi_password || '', cfg.get('wifi_country') || 'BE');
           } catch (e) {
             console.warn('[console] Wi-Fi:', e.message);
           }
@@ -461,7 +476,9 @@ ${hot ? `<label for="n">Console name</label><input id="n" name="console_name" va
       }
       if (url.pathname === '/api/status') {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        return res.end(JSON.stringify({ version: VERSION, ...player.status(), reader: state.reader, readerError: state.readerError, vaultError: state.vaultError, hotspot: !!state.hotspot, pairing: !!state.pairing }));
+        // only what the console is doing: no player names, games or tags for anyone on the network
+        const st = player.status();
+        return res.end(JSON.stringify({ version: VERSION, state: st.state, reader: !!state.reader, hotspot: !!state.hotspot, pairing: !!state.pairing }));
       }
       // every other address shows the page, so phones on the setup network open it by themselves
       if (state.hotspot) {

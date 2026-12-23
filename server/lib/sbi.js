@@ -64,7 +64,7 @@ function walk(d) {
 
 async function fetchPack(ctx = { progress() {} }) {
   ctx.progress(0.1, 'Downloading the SBI set from redump.org');
-  const r = await fetch(PACK_URL, { redirect: 'follow' });
+  const r = await require('./net').fetchSecure(PACK_URL, { redirect: 'follow' }, 10 * 60000);
   if (!r.ok) throw new Error(`redump.org answered ${r.status}`);
   fs.mkdirSync(config.tmpDir, { recursive: true });
   const file = path.join(config.tmpDir, `sbi-${Date.now()}.zip`);

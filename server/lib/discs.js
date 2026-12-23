@@ -11,7 +11,6 @@ const { parseCue, absoluteTracks, mergedCueText, mergeBins } = require('./cue');
 const { hashFile } = require('./hash');
 const { readSystemCnf } = require('./iso');
 const redump = require('./redump');
-const { writePbp } = require('./pbp/writer');
 
 const run = promisify(execFile);
 
@@ -50,9 +49,15 @@ async function importCue(cuePath, ctx = { progress() {} }, { sbi } = {}) {
     done += h.size;
     hashes.push({ file: f, ...h });
   }
-  // Same first track already stored? Then it's the same disc.
-  const dup = store.get('SELECT dump_id FROM tracks WHERE sha1 = ? AND number = ?', hashes[0].sha1, cue.files[0].tracks[0]?.number || 1);
-  if (dup) return { dumpId: dup.dump_id, duplicate: true, ...describeDump(dup.dump_id) };
+  // Every track the same as a stored rip: the same rip. Only the data track the same: a new rip of
+  // the same disc (often with better music tracks), compared with the old one after the import.
+  const mine = hashes.map((h) => h.sha1).sort().join(',');
+  let earlier = null;
+  for (const c of store.all('SELECT DISTINCT dump_id FROM tracks WHERE sha1 = ? AND number = ?', hashes[0].sha1, cue.files[0].tracks[0]?.number || 1)) {
+    const theirs = store.all('SELECT DISTINCT file, sha1 FROM tracks WHERE dump_id = ?', c.dump_id).map((t) => t.sha1).sort().join(',');
+    if (theirs === mine) return { dumpId: c.dump_id, duplicate: true, ...describeDump(c.dump_id) };
+    earlier = earlier || c.dump_id;
+  }
 
   const trackRows = [];
   for (const h of hashes) for (const t of h.file.tracks) trackRows.push({ ...h, number: t.number, type: t.type, matched: 0 });
@@ -61,30 +66,47 @@ async function importCue(cuePath, ctx = { progress() {} }, { sbi } = {}) {
   const cnf = readSystemCnf(cue.files[0].path);
   const serial = cnf?.serial || (hit?.serial ? hit.serial.split(',')[0].trim() : null);
 
-  const { lastInsertRowid } = store.run(
-    'INSERT INTO dumps(redump_name, verified, serial, system_cnf, total_size, folder, cue_file, source) VALUES(?,?,?,?,?,?,?,?)',
-    hit?.game || null, hit?.verified ? 1 : 0, serial, cnf?.raw || null, total, 'pending', path.basename(cuePath), cuePath
-  );
-  const dumpId = Number(lastInsertRowid);
-  const folder = path.join(config.mastersDir, String(dumpId));
-  fs.mkdirSync(folder, { recursive: true });
-  for (const f of cue.files) {
-    ctx.progress(0.9 + (0.1 * cue.files.indexOf(f)) / cue.files.length, `Storing ${f.name}`);
-    fs.copyFileSync(f.path, path.join(folder, path.basename(f.path)));
-  }
-  // Rewrite the cue so it refers to the copied file names exactly.
-  let cueText = fs.readFileSync(cuePath, 'latin1');
-  for (const f of cue.files) if (f.name !== path.basename(f.path)) cueText = cueText.split(f.name).join(path.basename(f.path));
-  fs.writeFileSync(path.join(folder, path.basename(cuePath)), cueText, 'latin1');
+  // Copy everything into a new folder first: the database only gets the rip when all files are in place.
+  fs.mkdirSync(config.mastersDir, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(config.mastersDir, '.import-'));
   let sbiFile = null;
-  if (sbi && fs.existsSync(sbi)) {
-    sbiFile = path.basename(cuePath, path.extname(cuePath)) + '.sbi';
-    fs.copyFileSync(sbi, path.join(folder, sbiFile));
+  try {
+    for (const f of cue.files) {
+      ctx.progress(0.9 + (0.1 * cue.files.indexOf(f)) / cue.files.length, `Storing ${f.name}`);
+      fs.copyFileSync(f.path, path.join(staging, path.basename(f.path)));
+    }
+    // Rewrite the cue so it refers to the copied file names exactly: only on FILE lines.
+    const names = new Map(cue.files.map((f) => [f.name, path.basename(f.path)]));
+    const cueText = fs.readFileSync(cuePath, 'latin1').split(/\r?\n/).map((line) => {
+      const m = line.match(/^(\s*FILE\s+)(?:"([^"]*)"|(\S+))(\s+.*)$/i);
+      if (!m) return line;
+      const old = m[2] ?? m[3];
+      return names.has(old) && names.get(old) !== old ? `${m[1]}"${names.get(old)}"${m[4]}` : line;
+    }).join('\r\n');
+    fs.writeFileSync(path.join(staging, path.basename(cuePath)), cueText, 'latin1');
+    if (sbi && fs.existsSync(sbi)) {
+      sbiFile = path.basename(cuePath, path.extname(cuePath)) + '.sbi';
+      fs.copyFileSync(sbi, path.join(staging, sbiFile));
+    }
+  } catch (e) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw e;
   }
-  store.run('UPDATE dumps SET folder = ?, sbi_file = ? WHERE id = ?', String(dumpId), sbiFile, dumpId);
-  for (const r of trackRows) {
-    store.run('INSERT INTO tracks(dump_id, number, type, file, size, crc32, md5, sha1, matched) VALUES(?,?,?,?,?,?,?,?,?)', dumpId, r.number, r.type, path.basename(r.file.path), r.size, r.crc32, r.md5, r.sha1, r.matched);
-  }
+  const dumpId = store.tx(() => {
+    const { lastInsertRowid } = store.run(
+      'INSERT INTO dumps(redump_name, verified, serial, system_cnf, total_size, folder, cue_file, sbi_file, source) VALUES(?,?,?,?,?,?,?,?,?)',
+      hit?.game || null, hit?.verified ? 1 : 0, serial, cnf?.raw || null, total, 'pending', path.basename(cuePath), sbiFile, cuePath
+    );
+    const id = Number(lastInsertRowid);
+    for (const r of trackRows) {
+      store.run('INSERT INTO tracks(dump_id, number, type, file, size, crc32, md5, sha1, matched) VALUES(?,?,?,?,?,?,?,?,?)', id, r.number, r.type, path.basename(r.file.path), r.size, r.crc32, r.md5, r.sha1, r.matched);
+    }
+    return id;
+  });
+  const folder = path.join(config.mastersDir, String(dumpId));
+  fs.rmSync(folder, { recursive: true, force: true });
+  fs.renameSync(staging, folder);
+  store.run('UPDATE dumps SET folder = ? WHERE id = ?', String(dumpId), dumpId);
   // in Redump but not bit-perfect: often only the music sits a few samples off; line it up
   if (!hit?.verified) {
     try {
@@ -92,7 +114,30 @@ async function importCue(cuePath, ctx = { progress() {} }, { sbi } = {}) {
       if (a.changed) console.log(`[align] disc ${dumpId}: ${a.after}/${a.total} tracks match Redump${a.verified ? ' (bit-perfect)' : ''}`);
     } catch (e) { console.log(`[align] disc ${dumpId}: ${e.message}`); }
   }
+  if (earlier) return settleReRip(dumpId, earlier);
   return { dumpId, duplicate: false, ...describeDump(dumpId) };
+}
+
+/** How good a rip is: verified first, then the number of tracks that match Redump. */
+function ripScore(dumpId) {
+  const d = store.get('SELECT verified FROM dumps WHERE id = ?', dumpId);
+  const m = store.get('SELECT COUNT(DISTINCT sha1) n FROM tracks WHERE dump_id = ? AND matched = 1', dumpId).n;
+  return (d?.verified ? 1000 : 0) + m;
+}
+
+/** A new rip of a disc already in the vault: the better rip takes its place in the editions, the other goes to the bin. */
+function settleReRip(newId, oldId) {
+  const removal = require('./removal');
+  const better = ripScore(newId) > ripScore(oldId);
+  if (better) {
+    store.run('UPDATE edition_discs SET dump_id = ? WHERE dump_id = ?', newId, oldId);
+    removal.removeDump(oldId);
+    console.log(`[import] disc ${newId} replaces disc ${oldId}: more tracks match Redump`);
+    return { dumpId: newId, duplicate: false, replaced: oldId, ...describeDump(newId) };
+  }
+  removal.removeDump(newId);
+  console.log(`[import] the new rip is not better than disc ${oldId}: kept the old rip`);
+  return { dumpId: oldId, duplicate: true, keptOlder: true, ...describeDump(oldId) };
 }
 
 /** Title, disc number, region etc. for a dump, from Redump if known, else from the cue name. */
@@ -200,8 +245,10 @@ async function buildPbp(editionId, ctx = { progress() {} }) {
   if (!discs.length) throw new Error('This edition has no ripped discs yet');
   const loader = loaderFiles();
   if (!loader.dataPsp || !loader.pgd) throw new Error('Add the PSP loader files (DATA.PSP and PGD.BIN) in Settings first');
-  const front = store.get("SELECT id FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY source = 'psxdc', id LIMIT 1", editionId);
-  const key = `ed${editionId}-${discs.map((d) => d.dump_id).join('-')}-f${front?.id || 0}`;
+  const front = store.get("SELECT id, file FROM scans WHERE edition_id = ? AND kind = 'front' ORDER BY source = 'psxdc', id LIMIT 1", editionId);
+  // the icon comes from the front: a front made again gives a new key, so a new PSP file
+  const fv = front ? require('./media').version(editionId, front.file).replace('?v=', '') : '';
+  const key = `ed${editionId}-${discs.map((d) => d.dump_id).join('-')}-f${front?.id || 0}${fv ? `v${fv}` : ''}`;
   const out = cacheFile('pbp', key, '.pbp');
   if (fs.existsSync(out)) return out;
   // drop older builds for this edition
@@ -224,17 +271,34 @@ async function buildPbp(editionId, ctx = { progress() {} }) {
         bin,
         gameId,
         title: ed.title,
-        onProgress: (p) => ctx.progress(0.1 + ((i + p) / discs.length) * 0.9, `Compressing disc ${d.disc_no}`),
+        discNo: d.disc_no,
       });
     }
     const imgs = await pbpImages(editionId, ed.title);
     const part = out + '.part';
-    writePbp(part, { discs: parts, title: ed.title, gameId: parts[0].gameId, res: { ...imgs, dataPsp: loader.dataPsp, pgd: loader.pgd } });
+    await writePbpThreaded(part, { discs: parts, title: ed.title, gameId: parts[0].gameId, res: { ...imgs, dataPsp: loader.dataPsp, pgd: loader.pgd } }, (i, p) => {
+      ctx.progress(0.1 + ((i + p) / parts.length) * 0.9, `Compressing disc ${parts[i].discNo}`);
+    });
     fs.renameSync(part, out);
     return out;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/** writePbp on a worker thread. */
+function writePbpThreaded(file, opts, onProgress) {
+  const { Worker } = require('worker_threads');
+  return new Promise((resolve, reject) => {
+    const w = new Worker(path.join(__dirname, 'pbp', 'worker.js'), { workerData: { file, opts } });
+    let done = false;
+    w.on('message', (m) => {
+      if (m.done) done = true;
+      else onProgress(m.disc, m.progress);
+    });
+    w.on('error', reject);
+    w.on('exit', (code) => (done && code === 0 ? resolve() : reject(new Error(`The PSP file could not be made (code ${code})`))));
+  });
 }
 
 /** Extract a CHD back to bin/cue (for importing CHD files). */

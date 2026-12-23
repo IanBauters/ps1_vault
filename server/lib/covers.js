@@ -46,7 +46,7 @@ function parseName(file) {
 const thumbName = (redumpName) => redumpName.replace(/[&*/:`<>?\\|"]/g, '_');
 
 async function get(url, as = 'json') {
-  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: as === 'json' ? 'application/vnd.github+json' : '*/*' } });
+  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: as === 'json' ? 'application/vnd.github+json' : '*/*' }, signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw Object.assign(new Error(`${new URL(url).host} answered ${r.status}`), { status: r.status });
   return as === 'json' ? r.json() : Buffer.from(await r.arrayBuffer());
 }

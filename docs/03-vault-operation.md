@@ -27,6 +27,13 @@ When the names of the scans contain a serial, for example `SLES03191-0001.png`, 
 
 For a game with more than one disc, put `(Disc 1)`, `(Disc 2)` and so on in the names of the CUE files.
 
+When you import a new rip of a disc that is already in the vault, the vault compares the two rips:
+
+- If all tracks are the same, the vault keeps the rip that it has.
+- If only the data track is the same, the vault keeps the better rip. A rip that Redump verifies is better. Then the rip with more tracks that match Redump is better. The other rip goes to the bin (refer to 3.11).
+
+The vault does not import Synology folders (`@eaDir`, `#recycle`) and links. An archive that unpacks to more than 20 GB, or to more space than is free, is not unpacked.
+
 To import from the inbox folder:
 
 1. Copy the folders or zip files to the `inbox` folder on the NAS.
@@ -113,7 +120,7 @@ Use these settings on the flatbed scanner (for example the Epson Perfection V39)
 ### 3.6.2 Upload scans
 
 1. Open the game, or open **Add games**.
-2. Drag the scans, or the folder with the scans, on to the page.
+2. Drag the scans, or the folder with the scans, on to the page. The vault keeps the folders: two files with the same name in different folders stay two files.
 
 The vault does these steps for each flatbed scan:
 
@@ -129,10 +136,10 @@ The vault does these steps for each flatbed scan:
 
    The vault does not identify the bottom of a disc. If you scan one, set it to **Disc bottom** manually with **Change**.
 
-3. It straightens the item and crops it.
+3. It straightens the item and crops it. At full resolution, it removes a thin strip of the white lid along the edges (0.8 mm at most).
 4. It turns the item upright. For a front, it uses the black PlayStation band: at the bottom on PAL fronts, on the left on US fronts. For other items, and for fronts without this band, it uses text recognition.
-5. For a disc, it finds the PlayStation logo block and makes the print level. The edges of the block give the angle. The large symbol in the block is above the word PlayStation, and this gives the top. If the disc has no logo block, the vault finds the angle where the most text is readable.
-6. For booklet sheets, it cuts each sheet into two pages. It reads the page numbers and puts the pages in sequence. On a sheet side, the left page has an even number, and the sum of the two numbers is the number of pages plus 1. If a page number is not readable, the vault uses the sequence of the scans.
+5. For a disc, it finds the centre hole. The cut-out is a circle with a radius of 6.0 cm around the hole. A shadow or a line next to the disc does not move it. If the vault cannot find the hole, it uses the outline of the disc. Then it finds the PlayStation logo block and makes the print level. The edges of the block give the angle. The large symbol in the block is above the word PlayStation, and this gives the top. If the disc has no logo block, the vault finds the angle where the most text is readable.
+6. For booklet sheets, it cuts each sheet into two pages. It reads the page numbers and puts the pages in sequence. On a sheet side, the left page has an even number, and the sum of the two numbers is the number of pages plus 1. If a page number is not readable, the vault uses the sequence of the scans. The job then shows a warning: examine the page order. If the vault reads a page number that is higher than the number of pages of the sheets, a sheet is possibly missing. The job also shows a warning for this.
 7. If there is no front scan, the first page of the booklet becomes the front.
 8. Pages without colour become grey in the booklet PDF. The original scans keep their colour.
 
@@ -152,9 +159,9 @@ When the vault is not sure about a scan, **N to check** shows next to **Scans** 
    - If the scan is correct, click the tick.
 3. Close the check screen.
 
-The vault makes the scan again from the original after each change. After a change to the booklet, the vault makes the booklet PDF again.
+The vault makes the scan again from the original after each change. After a change to the booklet, the vault makes the booklet PDF again in the background, approximately 2 seconds after your last change. The vault does one change to a scan at a time. The images get a new address after each change, so your browser, the phone app and the console show the new image.
 
-To process all scans again from the stored originals, click **Process all scans again** at the top of the check screen. Use this after an update of the scan processing. You do not have to scan or upload again. The vault measures, straightens and turns the front, the back and the discs again, and makes the booklet pages again. Your turns and changes on the check screen are replaced.
+To process all scans again from the stored originals, click **Process all scans again** at the top of the check screen. Use this after an update of the scan processing. You do not have to scan or upload again. The vault measures, straightens and turns the front, the back and the discs again, and makes the booklet pages again. A turn or a disc angle that you set on the check screen stays. If **Make the booklet again** fails, the old pages and the original sheet scans stay as they were.
 
 ### 3.6.4 Reader text of the booklet
 
@@ -229,3 +236,12 @@ On the game page, you can download each edition in three formats.
 2. Click **Verify all discs**.
 
 The vault reads all disc files again and compares them with the stored checksums. The result shows on the same page.
+
+## 3.11 Bin and database copies
+
+- When you delete a game or an edition, its rips, scans and saves go to the bin, the folder `data/trash` on the NAS. The vault empties the bin after 30 days. To get a file back, copy it from `data/trash` before that time.
+- Before each deletion, the vault makes a copy of its database in `data/backups`.
+- The vault also makes a copy of its database each day. It keeps the newest 14 copies of each type.
+- To download a copy of the database now, open **Settings** > **General** and click **Download a copy now**.
+
+CAUTION: The bin and the database copies are on the same NAS. They do not replace a backup of the NAS.

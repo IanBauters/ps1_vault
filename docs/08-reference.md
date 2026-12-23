@@ -6,7 +6,7 @@ Set these values as environment variables of the container.
 
 | Variable | Default | Function |
 |---|---|---|
-| `VAULT_PASSWORD` | Empty | The password of the web interface. If it is empty, the vault has no password. |
+| `VAULT_PASSWORD` | Empty | The password of the web interface. If it is empty, `change-me` or shorter than 8 characters, the web interface opens only on your home network (refer to 7.2). |
 | `APP_NAME` | `PS1 Vault` | The name in the sidebar and in the browser tab. |
 | `PORT` | `8080` | The port in the container. The install script connects it to port 8095 of the NAS. |
 | `SCAN_OCR_LANGS` | `eng+nld` | The languages for text recognition on scans (Tesseract codes). The image contains English and Dutch. |
@@ -15,14 +15,19 @@ Set these values as environment variables of the container.
 | `TZ` | `Europe/Brussels` | The time zone. The daily time limits of players use it. |
 | `VAULT_SECRET` | Random | The key that signs the session cookies. If it is empty, the vault makes one and keeps it in the database. |
 | `PSXDC_DELAY_MS` | `1500` | The pause between two requests to PlayStation DataCenter, in milliseconds. |
-| `REDUMP_URL` | `http://redump.org/datfile/psx/` | The address of the Redump list. |
-| `REDUMP_SITE` | `http://redump.org` | The address of the Redump disc pages, for barcodes. |
+| `REDUMP_URL` | `http://redump.org/datfile/psx/` | The address of the Redump list. The vault tries HTTPS first. |
+| `REDUMP_SITE` | `http://redump.org` | The address of the Redump disc pages, for barcodes. The vault tries HTTPS first. |
+| `MAX_UNPACKED_GB` | `20` | The maximum size of an archive when unpacked, in GB. |
 
 NOTE: The other variables in the code are for tests only.
 
 ## 8.2 Background jobs
 
-The vault does long tasks as jobs. One job runs at a time. The **Overview** page shows the jobs that run or wait.
+The vault does long tasks as jobs. Jobs run in two lanes. The `chd` job runs in its own lane, so a console does not wait for an import or a booklet. All other jobs run one at a time in the other lane. The **Overview** page shows the jobs that run or wait.
+
+After a restart, the jobs that waited or ran start again. An upload job that has lost its files is marked as failed. Start it again.
+
+Requests to other sites stop after 30 seconds (the Redump list and the SBI set: 10 minutes).
 
 | Job | Function | Start |
 |---|---|---|
@@ -44,7 +49,7 @@ The vault does long tasks as jobs. One job runs at a time. The **Overview** page
 
 ## 8.3 Database tables
 
-The database is `data/vault.db` (SQLite).
+The database is `data/vault.db` (SQLite). Copies are in `data/backups`. Deleted files are in `data/trash` for 30 days.
 
 | Table | Contents |
 |---|---|
@@ -64,7 +69,7 @@ The database is `data/vault.db` (SQLite).
 | `tags`, `tag_scans` | The NFC tags of the mini discs. |
 | `saves` | The saves of the disc console. |
 | `devices`, `console_keys` | The devices and the hashes of their keys. |
-| `jobs` | The background jobs. A failed job has its reason in the column `message`. |
+| `jobs` | The background jobs. A failed job has its reason in the column `message`. The column `payload` has the data to start a job again after a restart. |
 | `settings` | The settings of the vault. |
 
 ## 8.4 API routes
@@ -90,6 +95,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `POST` | `/api/console/keys/:id/renew` |
 | `GET` | `/api/console/overview` |
 | `POST` | `/api/console/pair` |
+| `GET` | `/api/console/pair/:code` |
 | `GET` | `/api/console/player.sig` |
 | `GET` | `/api/console/player.tgz` |
 | `POST` | `/api/console/players` |
@@ -160,6 +166,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `DELETE` | `/api/scans/:id` |
 | `PATCH` | `/api/scans/:id` |
 | `GET` | `/api/settings` |
+| `GET` | `/api/settings/backup` |
 | `POST` | `/api/settings/loader` |
 | `POST` | `/api/settings/redump/fetch` |
 | `POST` | `/api/settings/redump/upload` |

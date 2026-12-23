@@ -122,9 +122,41 @@ for (const [table, col, def] of [
   ['editions', 'psxdc_serial', 'TEXT'],
   ['scans', 'proc', 'TEXT'],
   ['editions', 'case_origin', 'TEXT'],
+  ['jobs', 'payload', 'TEXT'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+
+// Indexes for the lookups the vault does all the time.
+db.exec(`
+CREATE INDEX IF NOT EXISTS scans_edition ON scans(edition_id);
+CREATE INDEX IF NOT EXISTS edition_discs_dump ON edition_discs(dump_id);
+CREATE INDEX IF NOT EXISTS editions_game ON editions(game_id);
+CREATE INDEX IF NOT EXISTS editions_serial ON editions(serial);
+CREATE INDEX IF NOT EXISTS tracks_dump ON tracks(dump_id);
+`);
+
+// once: every serial in the same form (SCES-03235)
+if (!db.prepare("SELECT value FROM settings WHERE key = 'serials_v1'").get()) {
+  const { normSerial } = require('./serials');
+  for (const e of db.prepare("SELECT id, serial FROM editions WHERE serial IS NOT NULL AND serial != ''").all()) {
+    const n = normSerial(e.serial);
+    if (n && n !== e.serial) db.prepare('UPDATE editions SET serial = ? WHERE id = ?').run(n, e.id);
+  }
+  db.prepare("INSERT INTO settings(key, value) VALUES('serials_v1', 'done')").run();
+}
+
+const BACKUPS = path.join(config.dataDir, 'backups');
+/** A consistent copy of the database in data/backups. Keeps the newest 14 of each reason. */
+function backup(reason = 'daily') {
+  fs.mkdirSync(BACKUPS, { recursive: true });
+  const name = `vault-${new Date().toISOString().replace(/[:.]/g, '-')}-${String(reason).replace(/[^a-z-]/gi, '')}.db`;
+  const dest = path.join(BACKUPS, name);
+  db.exec(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
+  const same = fs.readdirSync(BACKUPS).filter((f) => f.endsWith(`-${reason}.db`)).sort();
+  for (const f of same.slice(0, Math.max(0, same.length - 14))) fs.rmSync(path.join(BACKUPS, f), { force: true });
+  return dest;
 }
 
 const q = {
@@ -149,4 +181,4 @@ const q = {
   },
 };
 
-module.exports = { db, ...q };
+module.exports = { db, backup, BACKUPS, ...q };

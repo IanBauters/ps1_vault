@@ -71,7 +71,7 @@ function rematchAll() {
 
 async function fetchRedump(ctx) {
   ctx.progress(0.05, 'Downloading from redump.org');
-  const r = await fetch(config.redumpUrl, { redirect: 'follow' });
+  const r = await require('./net').fetchSecure(config.redumpUrl, { redirect: 'follow' }, 10 * 60000);
   if (!r.ok) throw new Error(`redump.org answered ${r.status}`);
   const buf = Buffer.from(await r.arrayBuffer());
   fs.mkdirSync(config.tmpDir, { recursive: true });

@@ -146,6 +146,7 @@ class Config {
     const v = parse(text);
     const changes = {};
     for (const k of ['vault_url', 'vault_key', 'console_name', 'reader']) if (v[k]) changes[k] = v[k];
+    if (/^[A-Za-z]{2}$/.test(v.wifi_country || '')) changes.wifi_country = v.wifi_country.toUpperCase();
     if (changes.vault_url && !/^https?:\/\//.test(changes.vault_url)) changes.vault_url = 'http://' + changes.vault_url;
     if (changes.reader && !['uart', 'i2c'].includes(changes.reader)) delete changes.reader;
     // another vault: the key of the old one is no use there, so the console gets added again

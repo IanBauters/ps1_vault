@@ -8,7 +8,7 @@ services:
     ports:
       - "8095:8080"
     environment:
-      VAULT_PASSWORD: "change-me"        # required for anything beyond a trusted LAN
+      VAULT_PASSWORD: ""        # 8 characters or more; empty or change-me = web interface on the home network only
       APP_NAME: "PS1 Vault"
       TZ: Europe/Brussels
     volumes:

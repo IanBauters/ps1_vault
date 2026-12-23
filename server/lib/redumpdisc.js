@@ -26,7 +26,7 @@ function parseDiscPage(html) {
 }
 
 async function get(url) {
-  const r = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'PS1Vault' }, signal: AbortSignal.timeout(20000) });
+  const r = await require('./net').fetchSecure(url, { redirect: 'follow', headers: { 'user-agent': 'PS1Vault' } }, 20000);
   if (!r.ok) throw new Error(`redump.org answered ${r.status}`);
   return { url: r.url, html: await r.text() };
 }

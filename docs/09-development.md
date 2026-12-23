@@ -38,7 +38,10 @@
 | `console.js`, `printables.js` | The disc console: players, tags, saves, labels and the mini disc model. |
 | `removal.js` | Deletes games, editions and discs. |
 | `settings.js` | Settings actions, for example a new check of all tracks. |
-| `pbp` | Makes PSP files. |
+| `pbp` | Makes PSP files. `worker.js` runs the compression on its own thread. |
+| `media.js` | Makes image addresses with a version (`?v=`), from the size and the change time of the file. |
+| `serials.js` | Writes serials in one form (SCES-03235). |
+| `net.js` | Requests to other sites with a time limit, over HTTPS first. |
 
 The console software (`player/lib`) has the module `introdisc.js`. It makes the small disc image for the intro at power-on. The image contains only data that the module writes itself.
 
@@ -54,6 +57,19 @@ The console software (`player/lib`) has the module `introdisc.js`. It makes the 
 NOTE: The tests of the vault need `chdman`, `7z`, `pdftoppm`, `pdfimages`, Ghostscript and Tesseract (with the languages `eng` and `nld`).
 
 To test the scan processing with a real scan set, set `SCANSET_DIR` to a folder with the scans, for example `SCANSET_DIR="/scans/SLES 03191" npm test`. Without `SCANSET_DIR`, the vault skips this test. Do not add real scans to the repository.
+
+### 9.3.1 Examine the scan processing
+
+Tests cannot see if a cut-out looks correct. Before a build with a change to the scan processing is complete, do these steps:
+
+1. Open a terminal in the folder `server`.
+2. Type `node tools/contact-sheet.js sheet.jpg <folder with scans>`.
+3. Open `sheet.jpg`. Magenta is outside the cut-out.
+4. Make sure that no white lid shows between a cut-out and the magenta.
+5. Make sure that each disc shows `(hole)`, and that the hole is in the centre.
+6. Make sure that the booklet pages are in sequence and upright. The terminal shows the warnings about page numbers.
+
+The test files `audit.test.js` and `http.test.js` contain one test for each problem that the audit of 23 December 2026 found. Each test fails without its correction.
 
 ## 9.4 Builds
 

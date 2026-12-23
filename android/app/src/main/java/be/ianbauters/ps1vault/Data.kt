@@ -12,6 +12,15 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -89,15 +98,73 @@ class VaultError(message: String, val status: Int = 0) : IOException(message)
 val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
 /** Address and key, kept privately by the app. */
+/** Encrypts the vault key with a key that stays in the phone's Android Keystore. */
+object KeyBox {
+    private const val ALIAS = "ps1vault-key"
+    private fun secret(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return gen.generateKey()
+    }
+    fun seal(text: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, secret())
+        val out = c.doFinal(text.toByteArray())
+        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+    fun open(sealed: String): String? = try {
+        val (iv, data) = sealed.split(":", limit = 2)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        String(c.doFinal(Base64.decode(data, Base64.NO_WRAP)))
+    } catch (e: Exception) {
+        null
+    }
+}
+
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
     var address: String
         get() = p.getString("address", "") ?: ""
         set(v) = p.edit().putString("address", v).apply()
+    @Volatile private var cached: String? = null
     var key: String?
-        get() = p.getString("key", null)
-        set(v) = p.edit().putString("key", v).apply()
+        get() {
+            cached?.let { return it }
+            // a key from an older version, kept as plain text: encrypt it once
+            p.getString("key", null)?.let { plain ->
+                p.edit().putString("key_sealed", KeyBox.seal(plain)).remove("key").apply()
+                cached = plain
+                return plain
+            }
+            cached = p.getString("key_sealed", null)?.let { KeyBox.open(it) }
+            return cached
+        }
+        set(v) {
+            cached = v
+            if (v == null) p.edit().remove("key_sealed").remove("key").apply()
+            else p.edit().putString("key_sealed", KeyBox.seal(v)).remove("key").apply()
+        }
     val linked get() = address.isNotBlank() && !key.isNullOrBlank()
+}
+
+/** A home-network address: the vault key may go there without HTTPS. */
+fun homeHost(host: String): Boolean {
+    val h = host.lowercase()
+    if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
+    if (!h.contains('.') && !h.contains(':')) return true // a plain name such as "nas"
+    val p = h.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size == 4) {
+        return p[0] == 10 || p[0] == 127 || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254) || (p[0] == 100 && p[1] in 64..127)
+    }
+    return h.startsWith("fd") || h.startsWith("fc") || h.startsWith("fe80") || h.startsWith("[fd") || h.startsWith("[fe80")
 }
 
 class Api(private val prefs: Prefs) {
@@ -107,9 +174,12 @@ class Api(private val prefs: Prefs) {
         .addInterceptor { chain ->
             // the key goes only to the vault, never anywhere else
             val req = chain.request()
-            val base = prefs.address
-            val key = prefs.key
-            if (key != null && base.isNotBlank() && req.url.toString().startsWith(base)) {
+            val base = prefs.address.toHttpUrlOrNull()
+            val toVault = base != null && req.url.scheme == base.scheme && req.url.host == base.host && req.url.port == base.port
+            val key = if (toVault) prefs.key else null
+            if (key != null) {
+                // outside the home network the key only travels over HTTPS
+                if (!req.url.isHttps && !homeHost(req.url.host)) throw IOException("This vault address is outside your home network. Use an https:// address.")
                 chain.proceed(req.newBuilder().header("Authorization", "Bearer $key").build())
             } else chain.proceed(req)
         }
