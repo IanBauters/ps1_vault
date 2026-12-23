@@ -382,3 +382,35 @@ test('a job can be followed to the end, and a failure says why', async () => {
   assert.equal(b.body.status, 'failed');
   assert.match(b.body.message, /Missing file/);
 });
+
+test('Add game by serial: lookup fills in the game, and a serial is added only once', async () => {
+  const store = require('../lib/db');
+  store.run("INSERT INTO redump(game, rom, size, crc, md5, sha1, serial) VALUES('Disney''s The Little Mermaid II (Europe) (En,Fr,De,Es,It,Nl)', 'x.bin', 1, '0', '0', '0', 'SCES-03235')");
+  store.run("INSERT OR REPLACE INTO psxdc_index(serial, region, title, langs, url) VALUES('SCES-03235', 'PAL', 'Little Mermaid II', 'E F G S I Du', 'x.html')");
+  store.run("INSERT OR REPLACE INTO psxdc_pages(serial, url, data, fetched_at) VALUES('SCES-03235', 'x.html', ?, datetime('now'))",
+    JSON.stringify({ title: 'Disney\'s The Little Mermaid II', commonTitle: 'Disney\'s The Little Mermaid II', year: 2000, genre: 'Action', developer: 'Blitz Games', publisher: 'Sony', languages: ['English'] }));
+  const bad = await api('GET', '/api/lookup/serial/HELLO');
+  assert.equal(bad.status, 400);
+  const look = await api('GET', '/api/lookup/serial/sces_032.35');
+  assert.equal(look.status, 200);
+  assert.equal(look.body.serial, 'SCES-03235');
+  assert.equal(look.body.found, true);
+  assert.equal(look.body.title, 'Disney\'s The Little Mermaid II');
+  assert.equal(look.body.region, 'PAL');
+  assert.equal(look.body.year, 2000);
+  assert.deepEqual(look.body.sources, ['Redump', 'PlayStation DataCenter']);
+  assert.equal(look.body.existing, null);
+  const add = await api('POST', '/api/games', { title: look.body.title, serial: 'SCES03235', year: 2000, developer: 'Blitz Games', franchise: 'Disney', wanted: true, region: look.body.region, languages: look.body.languages });
+  assert.equal(add.status, 200);
+  const ed = store.get('SELECT e.*, g.developer, g.year FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', add.body.editionId);
+  assert.equal(ed.serial, 'SCES-03235');
+  assert.equal(ed.owned, 0);
+  assert.equal(ed.developer, 'Blitz Games');
+  assert.equal(ed.year, 2000);
+  const again = await api('GET', '/api/lookup/serial/SCES-03235');
+  assert.equal(again.body.existing.gameId, add.body.id);
+  const twice = await api('POST', '/api/games', { title: 'Something', serial: 'SCES-03235' });
+  assert.equal(twice.status, 409);
+  const unknown = await api('GET', '/api/lookup/serial/SLES-99999');
+  assert.equal(unknown.body.found, false);
+});

@@ -123,6 +123,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `PUT` | `/api/editions/:id/manual` |
 | `DELETE` | `/api/editions/:id/manual` |
 | `GET` | `/api/phone/manual/:id` |
+| `GET` | `/api/lookup/serial/:serial` |
 | `POST` | `/api/scans/:id/turn` |
 | `GET` | `/api/games` |
 | `POST` | `/api/games` |

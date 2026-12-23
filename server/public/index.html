@@ -1418,21 +1418,63 @@ const GAME_FIELDS = [
   { name: 'notes', label: 'Notes', type: 'textarea', full: true, ph: 'Where you found it, what makes this one special, anything future-you should know.' },
 ];
 function gameModal(existing) {
-  modal({
+  let found = null; // what the serial lookup found
+  const auto = {};  // values the lookup filled in, so a new lookup may replace them but never your own typing
+  const form = modal({
     title: existing ? `Edit ${existing.title}` : 'Add game',
-    lead: existing ? '' : 'For a game you own but haven\'t ripped yet, or one you\'re still looking for. Rips and scans can follow later.',
-    fields: [...GAME_FIELDS, ...(existing ? [] : [{ name: 'wanted', label: 'I don\'t have it yet, I\'m looking for it', type: 'checkbox' }])],
+    lead: existing ? '' : 'For a game you own but haven\'t ripped yet, or one you\'re still looking for. Type the serial from the case or disc to fill in the rest.',
+    fields: [...(existing ? [] : [{ name: 'serial', label: 'Serial', ph: 'SCES-03235', full: true, mono: true }]), ...GAME_FIELDS, ...(existing ? [] : [{ name: 'wanted', label: 'I don\'t have it yet, I\'m looking for it', type: 'checkbox' }])],
     values: existing || { franchise: S.filter.franchise || 'Disney' },
     submit: existing ? 'Save' : 'Add game',
     danger: existing ? 'Delete game' : null,
     onSubmit: async (d) => {
       if (!d.title) throw new Error('Give the game a title');
       const body = { ...d, year: d.year ? Number(d.year) : null };
-      if (existing) { await api('PATCH', 'api/games/' + existing.id, body); closeModal(); toast('Saved'); render(); }
-      else { const r = await api('POST', 'api/games', body); if (d.wanted) { const g = await api('GET', 'api/games/' + r.id); await api('PATCH', 'api/editions/' + g.editions[0].id, { owned: 0 }); } closeModal(); refreshChrome(); go('game', { id: r.id }); }
+      if (existing) { await api('PATCH', 'api/games/' + existing.id, body); closeModal(); toast('Saved'); render(); return; }
+      if (found?.existing) { closeModal(); go('game', { id: found.existing.gameId }); return; }
+      if (found?.found) Object.assign(body, { region: found.region || 'PAL', languages: found.languages || null });
+      const r = await api('POST', 'api/games', body);
+      closeModal(); refreshChrome(); go('game', { id: r.id });
     },
     onDanger: () => { closeModal(); deleteFlow('game', existing.id); },
   });
+  if (existing) return;
+  const inp = form.elements.serial;
+  const box = document.createElement('div');
+  box.className = 'f full'; box.hidden = true;
+  inp.closest('.f').after(box);
+  const fill = (name, v) => {
+    const el = form.elements[name];
+    if (!el || v == null || v === '') return;
+    if (el.value.trim() && el.value !== auto[name]) return; // your own text stays
+    el.value = v; auto[name] = el.value;
+  };
+  let timer = null; let seq = 0;
+  const look = async () => {
+    const q = inp.value.trim();
+    found = null;
+    if (!/^[a-z]{4}[\s_.-]?\d{3}\.?\d{2}$/i.test(q)) { box.hidden = !q || q.length < 9; box.innerHTML = q.length >= 9 ? '<p class="hint" style="margin:0">A serial has 4 letters and 5 digits, for example SCES-03235.</p>' : ''; $('#mSubmit').textContent = 'Add game'; return; }
+    const my = ++seq;
+    box.hidden = false; box.innerHTML = '<p class="hint" style="margin:0">Looking up…</p>';
+    let r;
+    try { r = await api('GET', 'api/lookup/serial/' + encodeURIComponent(q)); } catch (err) { if (my === seq) box.innerHTML = `<p class="hint" style="margin:0">${esc(err.message)}</p>`; return; }
+    if (my !== seq) return;
+    found = r;
+    if (r.existing) {
+      box.innerHTML = `<div class="tip">${ic('info')}<span><b>${esc(r.existing.title)}</b> (${esc(r.serial)}) is already in your vault${r.existing.owned ? '' : ', on your wanted list'}.</span></div>`;
+      $('#mSubmit').textContent = 'Open it';
+      return;
+    }
+    $('#mSubmit').textContent = 'Add game';
+    if (!r.found) { box.innerHTML = `<div class="tip">${ic('info')}<span>${esc(r.serial)} is not in the Redump list or on PlayStation DataCenter. Check the number, or fill in the game by hand.</span></div>`; return; }
+    box.innerHTML = `<div style="padding:12px 14px;border-radius:12px;background:var(--tile)"><div style="font-size:19px;font-weight:650;line-height:1.25">${esc(r.title)}</div>
+      <div class="hint" style="margin-top:4px">${esc([r.serial, r.region, r.languages, r.year].filter(Boolean).join(' · '))}</div>
+      <div class="hint" style="margin-top:2px;font-size:12px">From ${esc(r.sources.join(' and '))}. The cover follows after adding.</div></div>`;
+    fill('title', r.title); fill('year', r.year); fill('genre', r.genre); fill('developer', r.developer); fill('publisher', r.publisher);
+    if (r.franchise && form.elements.franchise) form.elements.franchise.value = r.franchise;
+  };
+  inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 350); });
+  inp.focus();
 }
 async function editionModal(existing) {
   const games = existing ? (await api('GET', 'api/games')).filter(x => x.id !== S.game.id) : [];

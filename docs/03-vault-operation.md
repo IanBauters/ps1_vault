@@ -40,6 +40,22 @@ To import from your computer:
 
 NOTE: The PS1 Disc Tool sends rips to the vault automatically. Refer to chapter 4.
 
+### 3.2.1 Add a game without files
+
+Use this procedure for a game that you have but did not rip yet, or for a game that you want to get.
+
+1. In the **Library**, click the add button (+).
+2. In **Serial**, type the serial from the case or the disc, for example `SCES-03235`.
+3. Make sure that the title in the result box is the correct game. If it is not correct, examine the serial.
+4. If you do not have the game yet, select **I don't have it yet, I'm looking for it**.
+5. Click **Add game**.
+
+The vault finds the serial in the Redump list and on PlayStation DataCenter. It fills in the title, the year, the genre, the developer and the publisher. You can change these values before you add the game. After you add the game, the vault gets the cover.
+
+If the serial is already in the vault, the button changes to **Open it**. The vault does not add the same serial two times.
+
+If the vault does not find the serial, fill in the fields manually.
+
 ## 3.3 Verification against Redump
 
 After an import, the vault calculates the CRC-32, MD5 and SHA-1 of each track. It compares the SHA-1 of each track with the Redump entry of the disc. Only the tracks that are in that entry show **Match**.

@@ -16,6 +16,7 @@ const manuals = require('./lib/manuals');
 const importer = require('./lib/importer');
 const settings = require('./lib/settings');
 const psxdc = require('./lib/psxdc');
+const redumpLib = require('./lib/redump');
 const barcodes = require('./lib/barcodes');
 const redumpDisc = require('./lib/redumpdisc');
 const covers = require('./lib/covers');
@@ -333,12 +334,59 @@ function patch(table, fields, rowId, body) {
   store.run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => (body[k] === '' ? null : body[k])), rowId);
 }
 
+/** A serial in the usual form: SCES03235, sces_032.35 or SCES-03235 → SCES-03235. */
+function normSerial(s) {
+  const m = String(s || '').toUpperCase().trim().match(/^([A-Z]{4})[\s_.-]?(\d{3})\.?(\d{2})$/);
+  return m ? `${m[1]}-${m[2]}${m[3]}` : null;
+}
+
+// Add game: everything the vault can find for a serial (your vault, Redump, PlayStation DataCenter)
+app.get('/api/lookup/serial/:serial', wrap(async (req, res) => {
+  const serial = normSerial(req.params.serial);
+  if (!serial) return res.status(400).json({ error: 'A serial has 4 letters and 5 digits, for example SCES-03235' });
+  const key = serial.replace('-', '');
+  const own = store.get("SELECT e.id AS editionId, e.game_id AS gameId, e.owned, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE replace(upper(e.serial), '-', '') = ?", key);
+  const out = { serial, found: false, existing: own ? { ...own, owned: !!own.owned } : null, sources: [] };
+  const rd = store.all('SELECT DISTINCT game, serial FROM redump').find((r) => String(r.serial || '').split(',').some((x) => x.toUpperCase().replace(/[^A-Z0-9]/g, '') === key));
+  if (rd) {
+    const info = redumpLib.parseName(rd.game);
+    Object.assign(out, { found: true, title: redumpLib.displayTitle(info.title), region: redumpLib.regionLabel(info.regions), languages: info.languages.join(', ') || null });
+    out.sources.push('Redump');
+  }
+  const px = store.get('SELECT * FROM psxdc_index WHERE serial = ?', serial);
+  if (px) {
+    out.found = true;
+    out.title = out.title || px.title;
+    out.region = out.region || px.region || null;
+    out.sources.push('PlayStation DataCenter');
+    try {
+      const d = await psxdc.pageFor(serial);
+      if (d) Object.assign(out, { title: d.commonTitle || d.title || out.title, year: d.year || null, genre: d.genre || null, developer: d.developer || null, publisher: d.publisher || null, languages: out.languages || (d.languages || []).join?.(', ') || null });
+    } catch {
+      /* offline: the list is enough for the title */
+    }
+  }
+  if (out.title) out.franchise = importer.guessFranchise(out.title);
+  res.json(out);
+}));
+
 app.post('/api/games', (req, res) => {
   const title = (req.body?.title || '').trim();
   if (!title) return res.status(400).json({ error: 'Give the game a title' });
-  const { lastInsertRowid } = store.run('INSERT INTO games(title, franchise) VALUES(?, ?)', title, req.body.franchise || 'Disney');
-  store.run("INSERT INTO editions(game_id, label, region) VALUES(?, 'Original', 'PAL')", lastInsertRowid);
-  res.json({ id: Number(lastInsertRowid) });
+  const serial = normSerial(req.body?.serial);
+  if (req.body?.serial && !serial) return res.status(400).json({ error: 'A serial has 4 letters and 5 digits, for example SCES-03235' });
+  if (serial) {
+    const have = store.get("SELECT game_id FROM editions WHERE replace(upper(serial), '-', '') = ?", serial.replace('-', ''));
+    if (have) return res.status(409).json({ error: 'This serial is already in your vault', id: have.game_id });
+  }
+  // a known title gets the new edition, instead of a second game with the same name
+  const same = store.get('SELECT id FROM games WHERE lower(title) = lower(?)', title);
+  const gameId = same ? same.id : Number(store.run('INSERT INTO games(title, franchise) VALUES(?, ?)', title, req.body.franchise || 'Disney').lastInsertRowid);
+  if (!same) patch('games', GAME_FIELDS.filter((f) => f !== 'title'), gameId, req.body);
+  const { lastInsertRowid } = store.run("INSERT INTO editions(game_id, label, region, languages, serial, owned) VALUES(?, 'Original', ?, ?, ?, ?)",
+    gameId, req.body.region || 'PAL', req.body.languages || null, serial, req.body.wanted ? 0 : 1);
+  if (serial && psxdc.info().auto) queueLookup(Number(lastInsertRowid)); // cover and details
+  res.json({ id: gameId, editionId: Number(lastInsertRowid) });
 });
 app.patch('/api/games/:id', (req, res) => {
   patch('games', GAME_FIELDS, id(req), req.body);

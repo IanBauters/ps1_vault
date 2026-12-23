@@ -2,6 +2,13 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.1
+
+- Vault: **Add game** has a **Serial** field. The vault fills in the game from the Redump list and PlayStation DataCenter (refer to 3.2.1).
+- Vault: The result box shows the title that the vault found, so you can see an incorrect serial before you add the game.
+- Vault: If the serial is already in the vault, **Add game** opens that game. The vault does not add a serial two times.
+- Vault: **Add game** keeps the year, the genre, the developer and the publisher that you type.
+
 ## 2026-12-23: Vault 0.10.0, Android app 0.3.0
 
 - Vault: Flatbed scans are identified by their shape and size: front, back, booklet sheet, disc and disc bottom (refer to 3.6.2).

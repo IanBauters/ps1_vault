@@ -348,4 +348,4 @@ function archiveInboxItem(name) {
   fs.renameSync(src, target);
 }
 
-module.exports = { importSource, listInbox, archiveInboxItem, nameFromSource, findGameByName };
+module.exports = { importSource, listInbox, archiveInboxItem, nameFromSource, findGameByName, guessFranchise };
