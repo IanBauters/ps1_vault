@@ -4,6 +4,7 @@ package be.ianbauters.ps1vault
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -137,6 +138,7 @@ fun ManualScreen(vm: AppVM, onClose: () -> Unit) {
 }
 
 /** One or two page images, zoomable together. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Spread(vm: AppVM, items: List<ManualPage>, isCurrent: Boolean, onZoom: (Boolean) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
