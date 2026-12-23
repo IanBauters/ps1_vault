@@ -88,6 +88,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .sq { width: 44px; height: 44px; border-radius: 12px; border: 0; background: var(--tile); display: grid; place-items: center; color: var(--ink); position: relative; }
 .sq.primary { background: var(--accent); color: #fff; }
 .search { display: flex; align-items: center; gap: 10px; background: var(--tile); border-radius: 12px; padding: 0 14px; height: 44px; width: min(280px, 34vw); color: var(--muted); }
+.search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
 .search input { border: 0; background: none; outline: none; flex: 1; min-width: 0; font-size: 15px; color: var(--ink); }
 .content { padding: 30px 40px 48px; }
 .demo-note { margin: 0 40px; margin-top: 18px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--ink); font-size: 13px; display: flex; gap: 10px; align-items: center; }
@@ -465,6 +466,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .prow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .prow + .prow { border-top: 1px solid var(--line); }
 .prow .tx { flex: 1; min-width: 0; }
+.prow .tx b, .dev .tx b, .card b { overflow-wrap: anywhere; }
 .prow .tx b { display: block; font-weight: 600; font-size: 14px; }
 .prow .tx span { color: var(--muted); font-size: 12.5px; }
 .prow .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
@@ -599,7 +601,12 @@ function coverHTML(g, size = 'card') {
 function toast(msg) { document.querySelectorAll('.toast').forEach(t => t.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
 async function copyText(text, label = 'Copied') { try { await navigator.clipboard.writeText(text); toast(label); } catch { toast('Copy failed'); } }
 async function api(method, url, body) {
-  const r = await fetch(url, { method, credentials: 'same-origin', headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+  let r;
+  try {
+    r = await fetch(url, { method, credentials: 'same-origin', headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+  } catch {
+    throw new Error('Can’t reach the vault. Check your connection and try again.');
+  }
   if (r.status === 401 && !url.endsWith('api/login')) { renderLogin(); throw new Error('Sign in first'); }
   const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
@@ -1138,6 +1145,9 @@ const Views = {
         <button class="btn ghost sm" data-act="loader-upload">${ic('upload')} Add files</button><input type="file" id="ldIn" multiple hidden></div>
 `,
       safety: `
+      ${s.auth_required ? `<div class="panel"><div class="panel-h"><h3>Sessions</h3></div>
+        <p>Signs out every browser that is signed in to the vault, also this one. Consoles and apps stay connected. A new password also signs out every browser.</p>
+        <button class="btn soft sm" data-act="logout-all">${ic('logout')} Sign out everywhere</button></div>` : ''}
       <div class="panel"><div class="panel-h"><h3>Integrity check</h3></div>
         <p>Re-reads every disc master and compares it with the checksums recorded at import. Run it after moving disks or every few months to catch bit rot early.</p>
         <div id="verifyBox">${verifyBox(st)}</div></div>
@@ -1885,6 +1895,7 @@ document.addEventListener('click', async (e) => {
       case 'theme': store.set('theme', el.dataset.t); applyTheme(); render(); break;
       case 'close': closeModal(); break;
       case 'logout': await api('POST', 'api/logout'); location.reload(); break;
+      case 'logout-all': confirmBox('Sign out everywhere?', 'Every browser that is signed in has to sign in again. Consoles and apps stay connected.', 'Sign out everywhere', async () => { await api('POST', 'api/logout-all'); location.reload(); }); break;
     }
   } catch (err) { toast(err.message); }
 });

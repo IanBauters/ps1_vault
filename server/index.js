@@ -218,8 +218,15 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/logout', (req, res) => {
+  auth.endSession(req.cookies?.session);
   res.clearCookie('session');
   res.json({ ok: true });
+});
+// every browser that is signed in is signed out (the API token and device keys stay)
+app.post('/api/logout-all', (req, res) => {
+  const n = auth.endAllSessions();
+  res.clearCookie('session');
+  res.json({ ok: true, ended: n });
 });
 
 app.get('/api/stats', (req, res) => {
@@ -381,7 +388,18 @@ app.get('/api/games/:id', (req, res) => {
 
 const GAME_FIELDS = ['title', 'franchise', 'year', 'publisher', 'developer', 'genre', 'notes'];
 const EDITION_FIELDS = ['label', 'region', 'languages', 'serial', 'barcode', 'owned', 'cond_disc', 'cond_case', 'cond_booklet', 'case_origin', 'notes', 'game_id'];
+// the longest text each field takes: a title also goes to the TV, the phone and file names
+const MAX_LEN = { title: 200, franchise: 60, publisher: 100, developer: 100, genre: 100, label: 100, region: 40, languages: 100, barcode: 32, notes: 5000, case_origin: 40, cond_disc: 40, cond_case: 40, cond_booklet: 40 };
+function tooLong(body) {
+  for (const [k, max] of Object.entries(MAX_LEN)) {
+    const v = body?.[k];
+    if (typeof v === 'string' && v.length > max) return `The ${k.replace('_', ' ')} is too long (${max} characters at most)`;
+  }
+  return null;
+}
 function patch(table, fields, rowId, body) {
+  const long = tooLong(body);
+  if (long) throw Object.assign(new Error(long), { status: 400 });
   const keys = Object.keys(body || {}).filter((k) => fields.includes(k));
   if (!keys.length) return;
   store.run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => (body[k] === '' ? null : body[k])), rowId);
@@ -423,6 +441,8 @@ app.get('/api/lookup/serial/:serial', wrap(async (req, res) => {
 app.post('/api/games', (req, res) => {
   const title = (req.body?.title || '').trim();
   if (!title) return res.status(400).json({ error: 'Give the game a title' });
+  const long = tooLong(req.body);
+  if (long) return res.status(400).json({ error: long });
   const serial = normSerial(req.body?.serial);
   if (req.body?.serial && !serial) return res.status(400).json({ error: SERIAL_ERROR });
   if (serial) {
@@ -462,6 +482,8 @@ app.post('/api/games/:id/merge', (req, res) => {
 app.post('/api/games/:id/editions', (req, res) => {
   const b = req.body || {};
   if (!store.get('SELECT 1 x FROM games WHERE id = ?', id(req))) return res.status(404).json({ error: 'Not found' });
+  const long = tooLong(b);
+  if (long) return res.status(400).json({ error: long });
   const serial = serialField(b.serial);
   if (serial === undefined) return res.status(400).json({ error: SERIAL_ERROR });
   b.serial = serial;
@@ -760,6 +782,10 @@ app.get('/api/settings', (req, res) => {
     covers: covers.info(),
     sbi: sbi.info(),
   });
+});
+app.get('/api/settings/backup', (req, res) => {
+  const f = store.backup('download');
+  res.download(f, `ps1-vault-${new Date().toISOString().slice(0, 10)}.db`);
 });
 app.post('/api/settings/redump/fetch', (req, res) => res.json({ jobId: jobs.enqueue('redump-fetch', 'Update the Redump list') }));
 app.post('/api/settings/redump/upload', upload.single('file'), (req, res) => {
@@ -1115,7 +1141,8 @@ app.delete('/api/phone/wanted/:id', (req, res) => {
 const PAGE = () => fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replace(/__APP_NAME__/g, config.appName.replace(/[<>&"]/g, ''));
 app.get(['/', '/index.html'], (req, res) => res.type('html').set('Cache-Control', 'no-cache').send(PAGE()));
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
-app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+// no route for this address; the header tells tests apart from a "not found" of a route itself
+app.use('/api', (req, res) => res.status(404).set('X-No-Route', '1').json({ error: 'Not found' }));
 
 app.use((err, req, res, _next) => {
   // a request problem (bad JSON, a file too large) says what was wrong; anything else stays in the log
@@ -1135,10 +1162,6 @@ const daily = () => {
 };
 setTimeout(daily, 5 * 60 * 1000).unref();
 setInterval(daily, 24 * 3600 * 1000).unref();
-app.get('/api/settings/backup', (req, res) => {
-  const f = store.backup('download');
-  res.download(f, `ps1-vault-${new Date().toISOString().slice(0, 10)}.db`);
-});
 
 jobs.resume();
 app.listen(config.port, () => {

@@ -2,6 +2,20 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.8
+
+These changes come from the second audit of 23 December 2026.
+
+- Vault: **Download a copy now** in **Settings** > **General** works. Before, it showed "Not found".
+- Vault: The sign-in lock uses the network address of the client. Before, a computer on your home network avoided the lock with the header `X-Forwarded-For`. A full lock table no longer drops locked addresses.
+- Vault: **Log out** ends the session in the vault. A new password ends all sessions. New button **Sign out everywhere** in **Settings** > **Safety** (refer to 7.2). After this update, sign in again one time.
+- Vault: The vault refuses changes from a page of another site, also from another app on the NAS.
+- Vault: The vault answers only to known host names (refer to 7.1). Add other names in `VAULT_HOSTS`.
+- Vault: Length limits: a title has a maximum of 200 characters, a label 100 and notes 5,000.
+- Vault: Without a connection, the page shows "Can’t reach the vault" instead of "Failed to fetch".
+- Vault: The search box shows a focus ring when you use the keyboard.
+- Builds: Each build checks the repository before the tests (refer to 9.3.2).
+
 ## 2026-12-23: Console 0.5.3, vault 0.10.7
 
 - Console: Offline mode. The console plays the games on its SD card without the vault. Play time, time limits and saves work as usual and go to the vault later (refer to 5.12).

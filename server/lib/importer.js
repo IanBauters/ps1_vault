@@ -80,6 +80,7 @@ function guessFranchise(title) {
 }
 
 function findOrCreateGame(title) {
+  title = String(title || '').slice(0, 200);
   const exact = store.all('SELECT id, title FROM games').find((g) => norm(g.title).join(' ') === norm(title).join(' '));
   if (exact) return exact.id;
   const { lastInsertRowid } = store.run('INSERT INTO games(title, franchise) VALUES(?, ?)', title, guessFranchise(title));

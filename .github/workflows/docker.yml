@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Repository checks (no Python, release notes, change record, STE)
+        working-directory: server
+        run: node tools/repo-checks.js
+
       - name: Run tests
         working-directory: server
         run: |

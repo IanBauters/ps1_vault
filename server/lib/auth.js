@@ -28,14 +28,51 @@ function fromHome(req) {
   const real = req.headers['x-real-ip'] ? [String(req.headers['x-real-ip']).trim()] : [];
   return [...fwd, ...real].every(privateAddress);
 }
-/** The address used for lockouts and pairing limits: the first forwarded address from a home-network proxy. */
+// A reverse proxy you put in front of the vault: TRUSTED_PROXY=10.0.0.105 (comma-separated).
+const TRUSTED = String(process.env.TRUSTED_PROXY || '').split(',').map((x) => x.trim().replace(/^::ffff:/, '')).filter(Boolean);
+/**
+ * The address used for lockouts and pairing limits: the real network address. A forwarded address counts only
+ * from a proxy named in TRUSTED_PROXY, and then the last one, which that proxy added itself.
+ */
 function clientAddress(req) {
-  const sock = req.socket?.remoteAddress || '';
-  if (privateAddress(sock)) {
-    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    if (fwd) return fwd;
+  const sock = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  if (TRUSTED.includes(sock)) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (fwd.length) return fwd[fwd.length - 1];
   }
   return sock;
+}
+
+// ---------- host names: a website that points its own name at the NAS (DNS rebinding) gets nothing ----------
+const HOSTS = String(process.env.VAULT_HOSTS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+/** IP addresses, plain names (nas), local names (.local, .lan, .home.arpa), Tailscale names (.ts.net) and VAULT_HOSTS. */
+function knownHost(hostHeader) {
+  let h = String(hostHeader || '').trim().toLowerCase();
+  if (!h) return true; // HTTP/1.0 without a host: not a browser
+  if (h.startsWith('[')) return true; // an IPv6 address
+  h = h.replace(/:\d+$/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) return true;
+  if (!h.includes('.') || h === 'localhost') return true;
+  if (/\.(local|lan|home\.arpa|internal|ts\.net)$/.test(h)) return true;
+  return HOSTS.some((x) => h === x || h.endsWith('.' + x.replace(/^\*\./, '')));
+}
+
+/** A browser request from another site: its Origin is not this vault, or the browser says it is cross-site. */
+function foreignOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null') {
+    try {
+      const o = new URL(origin).host.toLowerCase();
+      // behind a reverse proxy the Host can differ: a name you put in VAULT_HOSTS is this vault too
+      if (HOSTS.includes(o) || HOSTS.includes(o.replace(/:\d+$/, ''))) return false;
+      return o !== String(req.headers.host || '').toLowerCase();
+    } catch {
+      return true;
+    }
+  }
+  if (origin === 'null') return true;
+  const site = req.headers['sec-fetch-site'];
+  return !!site && !['same-origin', 'none'].includes(site);
 }
 
 function secret() {
@@ -50,6 +87,23 @@ function sign(payload) {
   return `${body}.${sig}`;
 }
 
+// ---------- sessions: kept in the database, so logout and a new password end them ----------
+store.db.exec(`CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, created_at TEXT DEFAULT (datetime('now')), expires INTEGER NOT NULL)`);
+// a new password ends every session
+const pwPrint = crypto.createHash('sha256').update(`pw:${PASSWORD}`).digest('hex');
+if (store.setting('password_print') !== pwPrint) {
+  store.run('DELETE FROM sessions');
+  store.setting('password_print', pwPrint);
+}
+const sessionId = (token) => verify(token)?.sid || null;
+function endSession(token) {
+  const sid = sessionId(token);
+  if (sid) store.run('DELETE FROM sessions WHERE id = ?', sid);
+}
+function endAllSessions() {
+  return store.run('DELETE FROM sessions').changes;
+}
+
 function verify(token) {
   if (!token || !token.includes('.')) return null;
   const [body, sig] = token.split('.');
@@ -57,7 +111,10 @@ function verify(token) {
   if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, 'base64url').toString());
-    return p.exp > Date.now() ? p : null;
+    if (!(p.exp > Date.now())) return null;
+    // only sessions the vault still has (tokens from before 0.10.8 have no session id: sign in again)
+    if (!p.sid || !store.get('SELECT 1 x FROM sessions WHERE id = ? AND expires > ?', p.sid, Date.now())) return null;
+    return p;
   } catch {
     return null;
   }
@@ -148,7 +205,11 @@ function failed(ip) {
   // five tries free, then 30 s, 1 min, 2 min … up to 15 min
   if (f.n >= 5) f.until = Date.now() + Math.min(15 * 60, 30 * 2 ** (f.n - 5)) * 1000;
   fails.set(ip, f);
-  if (fails.size > 1000) fails.delete(fails.keys().next().value);
+  // a full table drops addresses that are not locked, never a locked one
+  if (fails.size > 1000) {
+    const now = Date.now();
+    for (const [k, v] of fails) { if (v.until <= now && k !== ip) { fails.delete(k); if (fails.size <= 1000) break; } }
+  }
 }
 const succeeded = (ip) => fails.delete(ip);
 
@@ -165,7 +226,9 @@ function pairAllowed(ip) {
   if (list.length >= 10) return false;
   list.push(now);
   asks.set(ip, list);
-  if (asks.size > 1000) asks.delete(asks.keys().next().value);
+  if (asks.size > 1000) {
+    for (const [k, v] of asks) { if (k !== ip && v.every((t) => now - t >= 10 * 60 * 1000)) asks.delete(k); }
+  }
   return true;
 }
 
@@ -173,6 +236,14 @@ const OPEN = ['/', '/index.html', '/api/health', '/api/login', '/favicon.svg', '
 
 function middleware(req, res, next) {
   const bearerFirst = bearerOf(req);
+  const device = keys.isDeviceKey(bearerFirst);
+  if (!device && !knownHost(req.headers.host)) {
+    return res.status(421).json({ error: 'The vault does not answer to this host name. Add it to VAULT_HOSTS in the install task.' });
+  }
+  // a page of another site (another app on the NAS, say) may not press buttons with your session
+  if (!device && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && foreignOrigin(req)) {
+    return res.status(403).json({ error: 'This request comes from another site' });
+  }
   if (WEAK && !keys.isDeviceKey(bearerFirst) && !fromHome(req) && req.path !== '/api/health') {
     return res.status(403).json({ error: 'This vault has no strong password, so it only opens on your home network. Set VAULT_PASSWORD (8 characters or more) in the install task.' });
   }
@@ -190,8 +261,12 @@ function middleware(req, res, next) {
 }
 
 function login(res, days = 30) {
-  const token = sign({ exp: Date.now() + days * 864e5 });
+  const exp = Date.now() + days * 864e5;
+  const sid = crypto.randomBytes(18).toString('base64url');
+  store.run('DELETE FROM sessions WHERE expires < ?', Date.now());
+  store.run('INSERT INTO sessions(id, expires) VALUES(?, ?)', sid, exp);
+  const token = sign({ sid, exp });
   res.cookie('session', token, { httpOnly: true, sameSite: 'lax', maxAge: days * 864e5 });
 }
 
-module.exports = { weak, fromHome, clientAddress, privateAddress, required, authed, checkPassword, middleware, login, apiToken, rotateApiToken, lockedFor, failed, succeeded, pairAllowed, deviceRoute, usesApiToken };
+module.exports = { weak, fromHome, clientAddress, knownHost, foreignOrigin, endSession, endAllSessions, privateAddress, required, authed, checkPassword, middleware, login, apiToken, rotateApiToken, lockedFor, failed, succeeded, pairAllowed, deviceRoute, usesApiToken };

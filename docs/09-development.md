@@ -69,7 +69,16 @@ Tests cannot see if a cut-out looks correct. Before a build with a change to the
 5. Make sure that each disc shows `(hole)`, and that the hole is in the centre.
 6. Make sure that the booklet pages are in sequence and upright. The terminal shows the warnings about page numbers.
 
-The test files `audit.test.js` and `http.test.js` contain one test for each problem that the audit of 23 December 2026 found. Each test fails without its correction.
+The test files `audit.test.js`, `http.test.js` and `audit2.test.js` contain one test for each problem that the two audits of 23 December 2026 found. Each test fails without its correction. `audit2.test.js` also calls each route in chapter 8, and fails when the vault does not have one of them.
+
+### 9.3.2 Repository checks
+
+Each build runs `node tools/repo-checks.js` in the folder `server` before the tests. The build stops when one of these checks fails:
+
+- The repository contains a Python file.
+- `docs/CHANGES.md`, a release text in a workflow or the last commit message mentions Claude.
+- `docs/CHANGES.md` has no entry for the current version of the vault, the console, the Android app or the PS1 Disc Tool.
+- A sentence in `docs/` has more than 25 words, or uses a word that ASD-STE100 does not use (`should`, `ensure`, `please`, `could`, `would`, `utilize`, `via`).
 
 ## 9.4 Builds
 

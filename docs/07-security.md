@@ -4,6 +4,10 @@
 
 CAUTION: Do not forward the vault port to the internet. Use the vault only on your home network or through a VPN (for example Tailscale).
 
+The vault answers only to known host names. These are IP addresses, names without a dot (for example `nas`) and the names in `VAULT_HOSTS`. Names that end in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net` (Tailscale) are also known. Other names get the answer 421. This stops a website that points its own name at your NAS (DNS rebinding). Device keys work with all names.
+
+The vault refuses a change (POST, PUT, PATCH or DELETE) from a page of another site, also from another app on the same NAS address. It compares the `Origin` header of the browser with the address of the vault.
+
 The vault adds these headers to each answer:
 
 - `X-Frame-Options: DENY` and a content policy with `frame-ancestors 'none'`. Other sites cannot show the vault in a frame.
@@ -18,9 +22,10 @@ The vault adds these headers to each answer:
 - Home network addresses are 10.x.x.x, 172.16.x.x to 172.31.x.x, 192.168.x.x, 169.254.x.x, the Tailscale range 100.64.x.x to 100.127.x.x, and local IPv6 addresses. A request through a proxy must come from such an address too.
 - Device keys (console, Mac and phone) work from all addresses, also without a strong password. A device key is a long random value.
 - `/api/health` shows the version only after you sign in.
-- After you sign in, the vault keeps a signed session cookie (HMAC-SHA256).
+- After you sign in, the vault keeps a signed session cookie (HMAC-SHA256) and a record of the session in its database.
+- **Log out** ends the session. A new password ends all sessions. To end all sessions now, open **Settings** > **Safety** and click **Sign out everywhere**. Consoles and apps stay connected.
 - After 5 incorrect passwords, the vault locks the sign-in for a period. The period increases to a maximum of 15 minutes.
-- Behind a proxy on your home network, the lock applies to the address of the client, not to the address of the proxy.
+- The lock applies to the network address of the client. The vault ignores the header `X-Forwarded-For`, except from a reverse proxy that you name in `TRUSTED_PROXY`. Then it uses the address that this proxy added.
 
 ## 7.3 API token
 

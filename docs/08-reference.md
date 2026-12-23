@@ -18,6 +18,8 @@ Set these values as environment variables of the container.
 | `REDUMP_URL` | `http://redump.org/datfile/psx/` | The address of the Redump list. The vault tries HTTPS first. |
 | `REDUMP_SITE` | `http://redump.org` | The address of the Redump disc pages, for barcodes. The vault tries HTTPS first. |
 | `MAX_UNPACKED_GB` | `20` | The maximum size of an archive when unpacked, in GB. |
+| `VAULT_HOSTS` | Empty | Other host names of the vault, separated by commas, for example the name of a reverse proxy. Refer to 7.1. |
+| `TRUSTED_PROXY` | Empty | The address of a reverse proxy in front of the vault. Only from this address does the vault use `X-Forwarded-For`. |
 
 NOTE: The other variables in the code are for tests only.
 
@@ -152,6 +154,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `GET` | `/api/jobs/:id` |
 | `POST` | `/api/login` |
 | `POST` | `/api/logout` |
+| `POST` | `/api/logout-all` |
 | `GET` | `/api/pair/:id` |
 | `POST` | `/api/pair/start` |
 | `POST` | `/api/phone/barcode` |
