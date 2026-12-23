@@ -63,7 +63,12 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 `);
 
-for (const sql of ['ALTER TABLE players ADD COLUMN debug INTEGER DEFAULT 0']) {
+for (const sql of [
+  'ALTER TABLE players ADD COLUMN debug INTEGER DEFAULT 0',
+  'ALTER TABLE devices ADD COLUMN keep_all INTEGER DEFAULT 0',
+  'ALTER TABLE play_sessions ADD COLUMN offline_id TEXT',
+  'CREATE UNIQUE INDEX IF NOT EXISTS play_sessions_offline ON play_sessions(offline_id)',
+]) {
   try {
     store.db.exec(sql);
   } catch {
@@ -429,14 +434,57 @@ function consoleState() {
     editions: store.all('SELECT id FROM editions').map((r) => r.id),
     players: store.all('SELECT id FROM players').map((r) => r.id),
   };
-  return { known, players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name), bios_info: listBios().map(({ name, region, version, md5 }) => ({ name, region, version, md5 })) };
+  return { known, players: listPlayers(), settings: settings(), bios: listBios().map((b) => b.name), bios_info: listBios().map(({ name, region, version, md5 }) => ({ name, region, version, md5 })), offline: offlineCopy() };
+}
+
+/**
+ * What a console keeps to play without the vault: every tag with its game or player, and the
+ * day and time zone the time limits count in. Players and their time left come with the heartbeat.
+ */
+function offlineCopy() {
+  const tags = store.all('SELECT uid, edition_id, player_id FROM tags ORDER BY uid');
+  const editions = {};
+  for (const id of [...new Set(tags.map((t) => t.edition_id).filter(Boolean))]) {
+    const e = store.get('SELECT e.id, e.label, e.region, e.serial, g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', id);
+    if (e) editions[id] = { ...e, cover: coverUrl(id), discs: discsFor(id).map(({ no, dump_id, size, sbi }) => ({ no, dump_id, size, sbi })) };
+  }
+  return { today: today(), tz: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone, tags, editions };
+}
+
+/** Play time from a console that played without the vault. Each session is added once, by its own id. */
+function addOfflineSessions(list, device) {
+  let added = 0;
+  for (const x of Array.isArray(list) ? list.slice(0, 500) : []) {
+    const oid = String(x.id || '').slice(0, 64);
+    if (!oid || !/^\d{4}-\d{2}-\d{2}$/.test(String(x.day || ''))) continue;
+    if (store.get('SELECT 1 x FROM play_sessions WHERE offline_id = ?', oid)) continue;
+    const p = store.get('SELECT id FROM players WHERE id = ?', Number(x.player_id));
+    if (!p) continue;
+    const ed = store.get('SELECT id FROM editions WHERE id = ?', Number(x.edition_id));
+    const secs = Math.max(0, Math.min(Math.round(Number(x.seconds) || 0), 24 * 3600));
+    store.run("INSERT INTO play_sessions(player_id, edition_id, device, day, seconds, ended_at, offline_id) VALUES(?,?,?,?,?,datetime('now'),?)", p.id, ed ? ed.id : null, device || null, x.day, secs, oid);
+    added++;
+  }
+  return { added };
+}
+
+function keepAll(name) {
+  return !!store.get('SELECT keep_all FROM devices WHERE name = ?', name)?.keep_all;
+}
+function setKeepAll(name, on) {
+  store.run('UPDATE devices SET keep_all = ? WHERE name = ?', on ? 1 : 0, name);
+  return { name, keep_all: !!on };
+}
+/** The editions a console that keeps all games must have: every edition with a tag. */
+function taggedEditions() {
+  return store.all('SELECT DISTINCT edition_id id FROM tags WHERE edition_id IS NOT NULL').map((r) => r.id);
 }
 
 module.exports = {
   today, normUid,
   listPlayers, getPlayer, createPlayer, updatePlayer, deletePlayer, addBonus, remaining,
   settings, saveSettings,
-  linkTag, unlinkTag, listTags, resolveTag, discsFor, coverUrl,
+  linkTag, unlinkTag, listTags, resolveTag, discsFor, coverUrl, offlineCopy, addOfflineSessions, keepAll, setKeepAll, taggedEditions,
   startSession, tickSession, recentSessions,
   savePath, saveInfo, putSave, deleteSave, listSaves,
   listBios, saveBios, deleteBios, biosFile, biosInfo, KNOWN_BIOS,

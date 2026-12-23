@@ -2,6 +2,14 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Console 0.5.3, vault 0.10.7
+
+- Console: Offline mode. The console plays the games on its SD card without the vault. Play time, time limits and saves work as usual and go to the vault later (refer to 5.12).
+- Console: Without a known Wi-Fi, a console with a copy of the vault plays straight away. The TV shows how to join its setup network.
+- Console: Play time of a game during which the vault went away is sent later. Before, the last minutes were lost.
+- Vault: **Copy all games** next to each console in **Play** > **Devices**. The console copies every game that has a disc, and keeps them.
+- Vault: Under each console, a line shows how many games are on the console.
+
 ## 2026-12-23: Vault 0.10.6, console 0.5.2, Android app 0.3.2
 
 These changes come from the full security and quality audit of 23 December 2026.

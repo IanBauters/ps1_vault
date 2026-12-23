@@ -195,3 +195,19 @@ test('the importer skips Synology folders and links', () => {
   assert.ok(!names.includes('@eaDir'));
   assert.ok(!names.includes('etc-link'));
 });
+
+test('offline play time from a console is added once; the heartbeat carries the copy', () => {
+  const c = require('../lib/console');
+  const g = Number(store.run("INSERT INTO games(title) VALUES('Offline test')").lastInsertRowid);
+  const e = Number(store.run('INSERT INTO editions(game_id) VALUES(?)', g).lastInsertRowid);
+  const p = Number(store.run("INSERT INTO players(name, daily_minutes) VALUES('Lily', 30)").lastInsertRowid);
+  c.linkTag('04AABBCC', { editionId: e });
+  const copy = c.offlineCopy();
+  assert.ok(copy.tags.some((t) => t.uid === '04AABBCC' && t.edition_id === e));
+  assert.equal(copy.editions[e].title, 'Offline test');
+  assert.match(copy.today, /^\d{4}-\d{2}-\d{2}$/);
+  const s = [{ id: 'abc-1', player_id: p, edition_id: e, day: copy.today, seconds: 300 }];
+  assert.equal(c.addOfflineSessions(s, 'Living room').added, 1);
+  assert.equal(c.addOfflineSessions(s, 'Living room').added, 0, 'the same session twice counts once');
+  assert.equal(c.listPlayers().find((x) => x.id === p).remaining, 30 * 60 - 300);
+});

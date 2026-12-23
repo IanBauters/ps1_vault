@@ -979,13 +979,23 @@ const Views = {
       if (h.previous_end === 'sudden') notes.push(`It restarted after a power cut or freeze${h.previous_alive ? ` around ${t(h.previous_alive)}` : ''}`);
       return notes.length ? `<span class="warnline">${notes.map(esc).join(' · ')}</span>` : '';
     };
+    // what the console can play without the vault
+    const offlineNote = (d) => {
+      const g = (d.status || {}).offline;
+      if (!g || !g.tagged) return '';
+      const gb = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+      const line = g.on_card >= g.tagged ? `All ${g.tagged} games are on the console: it plays without the vault`
+        : `${g.on_card} of ${g.tagged} games on the console${d.keep_all ? (g.copying ? ` · copying ${esc(g.copying)}` : '') : ''}${g.no_room ? ` · not enough room (${gb(g.need)} needed, ${gb(g.free)} free)` : ''}`;
+      return `<span class="${g.on_card >= g.tagged ? '' : g.no_room ? 'warnline' : ''}">${line}</span>`;
+    };
     const keyFor = (name) => (o.keys || []).find(k => k.name === name);
     const outdated = (d) => o.player.version && d.version && d.version !== o.player.version;
     const devices = o.devices.length || (o.keys || []).length ? o.devices.map(d => {
       const st = d.status || {};
       const cover = d.online && (st.state === 'playing' || st.state === 'loading') ? o.tags.games.find(t => t.edition_id === st.edition?.id)?.cover : null;
       return `<div class="dev"><div class="art">${cover ? `<img src="${esc(cover)}" alt="">` : ic('pad')}</div>
-        <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span>${d.online ? powerNote(st.health) : ''}</div>
+        <div class="tx"><b>${esc(d.name)}</b><span>${devState(d)}</span>${d.online ? powerNote(st.health) : ''}${offlineNote(d)}</div>
+        <button class="btn soft sm" data-act="keep-all" data-name="${esc(d.name)}" data-on="${d.keep_all ? '0' : '1'}" title="Copy every game with a disc to this console, so it plays without the vault">${d.keep_all ? 'Keeps all games' : 'Copy all games'}</button>
         ${d.online ? (outdated(d) ? '<span class="pill warn">Updating</span>' : '<span class="pill good">Online</span>') : '<span class="pill grey">Offline</span>'}
         ${keyFor(d.name) ? `<button class="ibtn" data-act="edit-console" data-id="${keyFor(d.name).id}" title="Name, key and removal" aria-label="Manage ${esc(d.name)}">${ic('edit')}</button>` : d.online ? '' : `<button class="ibtn" data-act="del-device" data-name="${esc(d.name)}" title="Forget this console" aria-label="Forget">${ic('trash')}</button>`}</div>`;
     }).join('') + (o.keys || []).filter(k => !o.devices.some(d => d.name === k.name)).map(k => `<div class="dev"><div class="art">${ic('pad')}</div>
@@ -1866,6 +1876,7 @@ document.addEventListener('click', async (e) => {
         r.jobs.forEach(j => watchJob(j, (job) => { if (job.status === 'done' || job.status === 'failed') { refreshChrome(); if (S.route.v === 'import') render(); } }));
         render(); break;
       }
+      case 'keep-all': { const on = el.dataset.on === '1'; await api('PATCH', `api/console/devices/${encodeURIComponent(el.dataset.name)}`, { keep_all: on }); toast(on ? 'The console copies all games in the next minutes, while nobody plays' : 'The console keeps only the games you played'); render(); break; }
       case 'verify': { const r = await api('POST', 'api/settings/verify'); toast('Checking all discs…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { toast(j.result?.bad?.length ? `${j.result.bad.length} disc(s) need attention` : `All ${j.result?.checked ?? ''} discs verified`); refreshChrome(); if (['overview', 'settings'].includes(S.route.v)) render(); } }); break; }
       case 'redump-fetch': { const r = await api('POST', 'api/settings/redump/fetch'); toast('Downloading the Redump list…'); watchJob(r.jobId, (j) => { if (j.status === 'done') { toast('Redump list updated'); render(); } else if (j.status === 'failed') toast(j.message); }); break; }
       case 'redump-upload': $('#datIn').click(); break;

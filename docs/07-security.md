@@ -39,7 +39,7 @@ Each device (console, Mac or phone) has its own key.
 
 | Device type | Access |
 |---|---|
-| Console | Games, saves, BIOS files, covers and console updates |
+| Console | Games, saves, BIOS files, covers, play time (also from offline play) and console updates |
 | Mac | Upload of rips, look-up of serials, the status of import jobs and the editions to burn |
 | Phone | The library, the search, barcodes and the wanted list |
 

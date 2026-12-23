@@ -46,6 +46,170 @@ class Player extends EventEmitter {
     this.queue = Promise.resolve();
     for (const d of Object.values(paths)) fs.mkdirSync(d, { recursive: true });
     this.emu.on('exit', (e) => this.serial(() => this.onEmulatorExit(e)));
+    this.offline = false; // true while the vault cannot be reached
+    this.offlineNote = null; // an extra line on the waiting screen (for example how to set up Wi-Fi)
+    const copy = this.copy();
+    if (copy) {
+      // players and settings from the last time the vault answered, until it answers again
+      this.players = copy.players || [];
+      this.settings = copy.settings || this.settings;
+      this.biosInfo = copy.bios_info || [];
+      this.who = copy.settings?.default_player || null;
+    }
+  }
+
+  // ---------- the copy of the vault for offline play ----------
+  copyFile() { return path.join(this.paths.games, 'vault-copy.json'); }
+  copy() {
+    if (this._copy === undefined) {
+      try { this._copy = JSON.parse(fs.readFileSync(this.copyFile(), 'utf8')); } catch { this._copy = null; }
+    }
+    return this._copy;
+  }
+  /** The vault cannot be reached: the console plays from its copy. Once after power-on, the intro plays from the copy too. */
+  goOffline(note = null) {
+    const was = this.offline && this.offlineNote === note;
+    this.offline = true;
+    this.offlineNote = note;
+    if (!this.introChecked && this.settings.intro !== false) {
+      this.introChecked = true;
+      setImmediate(() => this.serial(() => this.intro()));
+    }
+    if (!was && this.state === 'idle' && !this.disc) return this.showIdle();
+  }
+  /** True when this console has a copy of the vault to play from. */
+  hasCopy() { return !!this.copy()?.tags; }
+  keepCopy(r) {
+    if (!r.offline) return;
+    const c = { at: Date.now(), ...r.offline, players: r.players || [], settings: r.settings || null, bios_info: r.bios_info || [] };
+    const text = JSON.stringify(c);
+    this._copy = c;
+    if (this._copyText === text.replace(/"at":\d+,/, '')) return; // the same as last time: no SD card write
+    this._copyText = text.replace(/"at":\d+,/, '');
+    const tmp = this.copyFile() + '.tmp';
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, this.copyFile());
+  }
+  /** Today in the vault's time zone, as the vault counts the time limits. */
+  today() {
+    const tz = this.copy()?.tz;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+  /** A tag, from the copy. */
+  resolveOffline(uid) {
+    const c = this.copy();
+    const u = String(uid).replace(/[^0-9a-f]/gi, '').toUpperCase();
+    const t = c?.tags?.find((x) => x.uid === u);
+    if (!t) return { kind: 'unknown', uid: u, offline: true };
+    if (t.player_id) return { kind: 'player', uid: u, player: this.playerById(t.player_id) || { id: t.player_id, name: '?' }, offline: true };
+    const e = c.editions?.[t.edition_id];
+    if (!e) return { kind: 'unknown', uid: u, offline: true };
+    return { kind: 'game', uid: u, edition: e, discs: e.discs.map((d) => ({ ...d, ready: true })), offline: true };
+  }
+  /** Is every disc of this game on the SD card? */
+  onCard(discs) {
+    return discs.length > 0 && discs.every((d) => {
+      const f = path.join(this.paths.games, `d${d.dump_id}.chd`);
+      return fs.existsSync(f) && (!d.size || fs.statSync(f).size === d.size) && (!d.sbi || fs.existsSync(path.join(this.paths.games, `d${d.dump_id}.sbi`)));
+    });
+  }
+
+  // ---------- play time without the vault ----------
+  sessionsFile() { return path.join(this.paths.saves, 'sessions.json'); }
+  sessions() {
+    if (!this._sessions) {
+      try { this._sessions = JSON.parse(fs.readFileSync(this.sessionsFile(), 'utf8')); } catch { this._sessions = []; }
+    }
+    return this._sessions;
+  }
+  saveSessions() {
+    const tmp = this.sessionsFile() + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.sessions()));
+    fs.renameSync(tmp, this.sessionsFile());
+  }
+  /** Seconds played today without the vault that the vault's numbers do not hold yet. */
+  playedOffline(playerId, day = this.today()) {
+    const since = this.copy()?.at || 0;
+    return this.sessions().filter((x) => x.player_id === playerId && x.day === day && (!x.sent || x.sentAt > since)).reduce((n, x) => n + x.seconds, 0);
+  }
+  /** The time left today for a player, without the vault. null: no limit. */
+  remainingOffline(playerId) {
+    const p = this.playerById(playerId);
+    if (!p || p.daily_minutes == null) return null;
+    const day = this.today();
+    const base = day === this.copy()?.today ? (p.remaining ?? p.daily_minutes * 60) : p.daily_minutes * 60;
+    return Math.max(0, base - this.playedOffline(playerId, day));
+  }
+  /** Send play time and closings that waited for the vault. */
+  async flushSessions() {
+    const list = this.sessions();
+    const waiting = list.filter((x) => !x.sent && !x.open);
+    if (!waiting.length) return 0;
+    const offline = waiting.filter((x) => !x.session);
+    if (offline.length) {
+      await this.vault.offlineSessions(offline.map(({ id, player_id, edition_id, day, seconds }) => ({ id, player_id, edition_id, day, seconds })));
+      for (const x of offline) { x.sent = true; x.sentAt = Date.now(); }
+    }
+    for (const x of waiting.filter((y) => y.session)) {
+      await this.vault.tick(x.session, x.seconds, true);
+      x.sent = true;
+      x.sentAt = Date.now();
+    }
+    // sent sessions are kept two days: until the vault's numbers hold them
+    const keep = Date.now() - 2 * 864e5;
+    this._sessions = list.filter((x) => !x.sent || x.sentAt > keep);
+    this.saveSessions();
+    return waiting.length;
+  }
+
+  /** What this console can play without the vault, for the vault's device list. */
+  offlineStatus() {
+    const c = this.copy();
+    if (!c?.editions) return null;
+    const eds = Object.values(c.editions).filter((e) => e.discs?.length);
+    const missing = eds.filter((e) => !this.onCard(e.discs));
+    const need = missing.reduce((n, e) => n + e.discs.reduce((m, d) => m + (d.size || 0), 0), 0);
+    let free = null;
+    try { const st = fs.statfsSync(this.paths.games); free = st.bavail * st.bsize; } catch { /* unknown */ }
+    return { tagged: eds.length, on_card: eds.length - missing.length, need, free, no_room: free != null && need > free - 2 * 1024 ** 3, copying: this.copying || null };
+  }
+
+  /** Keep all games: copy every tagged game that is not on the card yet, one at a time, while nobody plays. */
+  async copyAll() {
+    const c = this.copy();
+    if (!c?.editions || this.copyingAll) return 0;
+    this.copyingAll = true;
+    let copied = 0;
+    try {
+      for (const e of Object.values(c.editions)) {
+        if (!e.discs?.length || this.onCard(e.discs)) continue;
+        if (this.state !== 'idle' || this.disc) break; // a game comes first: go on next time
+        const r = await this.vault.discs(e.id);
+        if (!r.discs.every((d) => d.ready)) continue; // the vault is still making it
+        const need = r.discs.reduce((n, d) => n + (d.size || 0), 0);
+        const st = fs.statfsSync(this.paths.games);
+        if (st.bavail * st.bsize - need < 2 * 1024 ** 3) break; // the card is full: the vault shows it
+        this.copying = e.title;
+        for (const d of r.discs) {
+          const f = path.join(this.paths.games, `d${d.dump_id}.chd`);
+          if (!fs.existsSync(f) || fs.statSync(f).size !== d.size) await this.vault.download(`/api/console/chd/${d.dump_id}`, f);
+          if (d.sbi) {
+            const sbi = path.join(this.paths.games, `d${d.dump_id}.sbi`);
+            if (!fs.existsSync(sbi) && !r.offline) await this.vault.download(`/api/console/sbi/${d.dump_id}`, sbi);
+          }
+        }
+        await this.coverFor(e);
+        copied++;
+      }
+    } finally {
+      this.copying = null;
+      this.copyingAll = false;
+    }
+    return copied;
   }
 
   /** Run tag events one at a time, in order. */
@@ -65,6 +229,7 @@ class Player extends EventEmitter {
       message: this.message || null,
       last_tag: this.lastTag,
       health: this.health ? this.health() : null,
+      offline: this.offlineStatus(),
     };
   }
 
@@ -75,6 +240,14 @@ class Player extends EventEmitter {
   /** Talk to the vault: report how we're doing, pick up players, limits and the BIOS. */
   async heartbeat() {
     const r = await this.vault.heartbeat(this.status(), this.version);
+    const wasOffline = this.offline;
+    this.offline = false;
+    this.offlineNote = null;
+    this.keepCopy(r);
+    await this.flushSessions().catch((e) => this.log.warn('[console] could not send play time:', e.message));
+    if (wasOffline && this.state === 'idle' && !this.disc) this.showIdle();
+    this.keepAllGames = !!r.keep_all;
+    if (r.keep_all && this.state === 'idle' && !this.disc) setImmediate(() => this.serial(() => this.copyAll()).catch(() => {}));
     // an older console gets a key of its own: keep it straight away, the old one stops working
     if (r.device_key && this.onDeviceKey) this.onDeviceKey(r.device_key, r.device_name);
     this.players = r.players || [];
@@ -160,10 +333,13 @@ class Player extends EventEmitter {
   }
 
   show(sc) {
-    const p = this.who && this.playerById(this.who);
+    let p = this.who && this.playerById(this.who);
+    // offline, the time left counts the games played since the copy
+    if (p && this.offline) p = { ...p, remaining: this.remainingOffline(p.id) };
     // technical details only for players marked for testing in the vault
     const footer = p?.debug && this.debugInfo ? this.debugInfo() : null;
-    return this.screen.show({ player: p || null, footer, ...sc });
+    const off = this.offline && ['idle', 'hello', 'who'].includes(sc.kind) ? { offline: this.offlineNote || 'No connection to the vault: games on this console play as usual' } : {};
+    return this.screen.show({ player: p || null, footer, ...off, ...sc });
   }
   showIdle() {
     this.state = 'idle';
@@ -195,7 +371,24 @@ class Player extends EventEmitter {
 
   async handleTag(uid) {
     if (this.disc !== uid) return; // already lifted again
-    const r = await this.vault.scan(uid);
+    let r;
+    try {
+      // offline: straight from the copy (the heartbeat notices when the vault is back)
+      if (this.offline && this.hasCopy()) throw Object.assign(new Error('offline'), { code: 'unreachable' });
+      r = await this.vault.scan(uid, this.hasCopy() ? 6000 : 15000);
+    } catch (e) {
+      if (e.code !== 'unreachable' || !this.hasCopy()) throw e;
+      this.offline = true;
+      r = this.resolveOffline(uid);
+    }
+    if (r.offline && r.kind === 'unknown') {
+      this.state = 'unknown';
+      return this.show({ kind: 'notoncard', title: 'This disc is not known on the console', line: 'Link it in the vault when the console is online again' });
+    }
+    if (r.offline && r.kind === 'game' && !this.onCard(r.discs)) {
+      this.state = 'notready';
+      return this.show({ kind: 'notoncard', title: r.edition.title, line: 'This game is not on the console yet. Play it once at home, or use Copy all games in the vault.' });
+    }
     if (r.kind === 'player') {
       this.who = r.player.id;
       const i = this.players.findIndex((p) => p.id === r.player.id);
@@ -231,7 +424,7 @@ class Player extends EventEmitter {
     const src = f.replace(/\.img$/, '.src');
     const had = fs.existsSync(f) ? (fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '') : null;
     // a new picture in the vault (your own scan, say) has a new address: fetch it again
-    if (had !== ed.cover) {
+    if (had !== ed.cover && !this.offline) {
       try {
         if (await this.vault.download(ed.cover, f)) fs.writeFileSync(src, ed.cover);
       } catch {
@@ -242,6 +435,7 @@ class Player extends EventEmitter {
   }
 
   async startGame(uid, r) {
+    r = { ...r };
     const ed = r.edition;
     const player = this.playerById(this.who);
     this.state = 'loading';
@@ -253,17 +447,37 @@ class Player extends EventEmitter {
     };
     await loading('Starting…');
 
-    const s = await this.vault.startSession(this.who, ed.id);
+    let s = null;
+    if (!r.offline) {
+      try {
+        s = await this.vault.startSession(this.who, ed.id);
+      } catch (e) {
+        if (e.code !== 'unreachable' || !this.hasCopy() || !this.onCard(r.discs)) throw e;
+        this.offline = true;
+        r = { ...r, offline: true };
+      }
+    }
+    if (r.offline) {
+      // without the vault: the time left comes from the copy, minus what was played offline today
+      const left = this.remainingOffline(this.who);
+      s = { allowed: left !== 0, remaining: left, session: null };
+    }
     if (!s.allowed) {
       this.state = 'timesup';
       return this.show({ kind: 'timesup' });
     }
     this.game = { uid, edition: ed, session: s.session, remaining: s.remaining, startedAt: null, counted: 0, player: this.who };
+    if (r.offline) {
+      // the play time is written to the SD card as it goes, and sent when the vault is back
+      this.game.offlineRecord = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, player_id: this.who, edition_id: ed.id, day: this.today(), seconds: 0, open: true };
+      this.sessions().push(this.game.offlineRecord);
+      this.saveSessions();
+    }
 
     // the vault makes the CHD the first time a game is played on the console
     let discs = r.discs;
     const waitUntil = mono() + (this.chdWaitMs ?? 20 * 60000);
-    while (!discs.every((d) => d.ready)) {
+    while (!r.offline && !discs.every((d) => d.ready)) {
       if (discs.some((d) => d.failed)) throw new Error('The vault could not get this game ready. Look at Jobs in the vault.');
       if (mono() > waitUntil) throw new Error('The vault takes too long to get this game ready. Try again later.');
       await loading('Getting it ready for the console, the first time takes a minute…');
@@ -276,8 +490,8 @@ class Player extends EventEmitter {
     const files = [];
     for (const [i, d] of discs.entries()) {
       const f = path.join(this.paths.games, `d${d.dump_id}.chd`);
-      if (!fs.existsSync(f) || fs.statSync(f).size !== d.size) {
-        this.freeSpace(d.size);
+      if (!r.offline && (!fs.existsSync(f) || fs.statSync(f).size !== d.size)) {
+        this.freeSpace(d.size, this.keepSet());
         await this.vault.download(`/api/console/chd/${d.dump_id}`, f, (p) => {
           const now = mono();
           if (now - (this.lastDraw || 0) > 700) {
@@ -291,7 +505,7 @@ class Player extends EventEmitter {
       fs.utimesSync(f, now, now); // remember when it was last played, for clearing space later
       if (d.sbi) {
         const sbi = path.join(this.paths.games, `d${d.dump_id}.sbi`);
-        if (!fs.existsSync(sbi)) await this.vault.download(`/api/console/sbi/${d.dump_id}`, sbi);
+        if (!fs.existsSync(sbi) && !r.offline) await this.vault.download(`/api/console/sbi/${d.dump_id}`, sbi);
       }
       files.push(path.basename(f));
     }
@@ -302,7 +516,14 @@ class Player extends EventEmitter {
     const dirs = this.saveDirs(this.who);
     const base = `ed${ed.id}`;
     const local = { card: path.join(dirs.saves, `${base}.srm`), state: path.join(dirs.states, `${base}.state.auto`) };
-    await this.syncSaves(this.who, ed.id, local);
+    try {
+      await this.syncSaves(this.who, ed.id, local);
+    } catch (e) {
+      if (e.code !== 'unreachable') throw e;
+      // without the vault: play on with the saves on the console; they go up when the vault is back
+      this.offline = true;
+      this.log.warn('[console] saves not checked with the vault, it cannot be reached');
+    }
     this.game.saved = Object.fromEntries(Object.entries(local).map(([k, f]) => [k, fs.existsSync(f) ? sha1File(f) : null]));
     this.game.local = local;
     if (this.disc !== uid) return this.abortLoading();
@@ -377,9 +598,15 @@ class Player extends EventEmitter {
   }
 
   /** Make room on the SD card by removing the games played longest ago. */
-  freeSpace(need) {
+  /** The CHD files a console that keeps all games must not remove to make room. */
+  keepSet() {
+    const c = this.copy();
+    if (!this.keepAllGames || !c?.editions) return new Set();
+    return new Set(Object.values(c.editions).flatMap((e) => (e.discs || []).map((d) => `d${d.dump_id}.chd`)));
+  }
+  freeSpace(need, keep = new Set()) {
     const dir = this.paths.games;
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.chd')).map((f) => ({ f, st: fs.statSync(path.join(dir, f)) })).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.chd') && !keep.has(f)).map((f) => ({ f, st: fs.statSync(path.join(dir, f)) })).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
     const used = () => files.reduce((n, x) => n + x.st.size, 0);
     const free = () => {
       try {
@@ -424,6 +651,14 @@ class Player extends EventEmitter {
     const g = this.game;
     if (!g || this.state !== 'playing') return;
     const add = this.uncounted();
+    if (g.offlineRecord) {
+      g.counted += add;
+      g.offlineRecord.seconds += add;
+      this.saveSessions();
+      if (g.remaining != null) g.remaining = Math.max(0, g.remaining - add);
+      if (g.remaining != null && g.remaining <= 0) return this.stopGame('timesup');
+      return this.setLimitTimer();
+    }
     try {
       const r = await this.vault.tick(g.session, add);
       g.counted += add;
@@ -443,11 +678,26 @@ class Player extends EventEmitter {
 
   async endSession() {
     const g = this.game;
-    if (!g?.session) return;
+    if (!g) return;
     const add = this.uncounted();
     g.counted += add;
-    const r = await this.vault.tick(g.session, add, true);
-    return r;
+    if (g.offlineRecord) {
+      g.offlineRecord.seconds += add;
+      delete g.offlineRecord.open;
+      this.saveSessions();
+      const left = g.remaining == null ? null : Math.max(0, g.remaining - add);
+      this.flushSessions().catch(() => {});
+      return { remaining: left };
+    }
+    if (!g.session) return;
+    try {
+      return await this.vault.tick(g.session, add, true);
+    } catch (e) {
+      // the vault went away during the game: the last minutes are sent later
+      this.sessions().push({ id: `t${g.session}-${Date.now()}`, session: g.session, player_id: g.player, edition_id: g.edition.id, day: this.today(), seconds: add });
+      this.saveSessions();
+      throw e;
+    }
   }
 
   async stopGame(reason) {
@@ -472,7 +722,7 @@ class Player extends EventEmitter {
     await this.uploadSaves(g);
     this.game = null;
     const p = this.playerById(g.player);
-    if (p && left != null) p.remaining = left;
+    if (p && left != null && !g.offlineRecord) p.remaining = left;
     if (reason === 'timesup' || (left === 0 && p?.daily_minutes != null)) {
       this.state = 'timesup';
       return this.show({ kind: 'timesup' });

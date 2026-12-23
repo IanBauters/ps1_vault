@@ -838,6 +838,10 @@ app.post('/api/console/tags', send((req) => {
   return { uid };
 }));
 app.delete('/api/console/tags/:uid', send((req) => (consoleLib.unlinkTag(req.params.uid), { ok: true })));
+app.patch('/api/console/devices/:name', send((req) => {
+  if (typeof req.body?.keep_all !== 'boolean') throw Object.assign(new Error('Send keep_all: true or false'), { status: 400 });
+  return consoleLib.setKeepAll(req.params.name, req.body.keep_all);
+}));
 app.delete('/api/console/devices/:name', send((req) => (consoleLib.deleteDevice(req.params.name), { ok: true })));
 
 // ---------- console keys and pairing ----------
@@ -879,7 +883,10 @@ app.post('/api/console/heartbeat', send((req) => {
     console.log(`[console] ${made.name} now has its own key; the API token was replaced`);
   }
   consoleLib.heartbeat(req.device.name, { ip: auth.clientAddress(req), version: b.version, status: b.status });
-  return { ...consoleLib.consoleState(), player: playerBundleInfo(), device_name: req.device.name, ...(issued ? { device_key: issued } : {}) };
+  // a console that keeps all games: the vault makes their CHD files ready
+  const keepAll = consoleLib.keepAll(req.device.name);
+  if (keepAll) for (const e of consoleLib.taggedEditions()) if (!consoleLib.discsFor(e).every((d) => d.ready)) chdJobFor(e);
+  return { ...consoleLib.consoleState(), player: playerBundleInfo(), device_name: req.device.name, keep_all: keepAll, ...(issued ? { device_key: issued } : {}) };
 }));
 app.post('/api/console/scan', send((req) => {
   const r = consoleLib.resolveTag(req.body?.uid, req.device?.name || req.body?.device);
@@ -913,6 +920,7 @@ app.get('/api/console/sbi/:dumpId', (req, res) => {
   res.sendFile(path.join(config.mastersDir, d.folder, d.sbi_file));
 });
 app.post('/api/console/sessions', send((req) => consoleLib.startSession({ playerId: Number(req.body?.player_id), editionId: Number(req.body?.edition_id) || null, device: req.device?.name || req.body?.device })));
+app.post('/api/console/sessions/offline', send((req) => consoleLib.addOfflineSessions(req.body?.sessions, req.device?.name || req.body?.device)));
 app.post('/api/console/sessions/:id', send((req) => consoleLib.tickSession(id(req), req.body?.seconds, { end: !!req.body?.end })));
 app.get('/api/console/saves/:player/:edition', send((req) => consoleLib.saveInfo(Number(req.params.player), Number(req.params.edition))));
 app.get('/api/console/saves/:player/:edition/:kind', send((req, res) => {

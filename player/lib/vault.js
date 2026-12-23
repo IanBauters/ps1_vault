@@ -65,8 +65,8 @@ class Vault {
   heartbeat(status, version) {
     return this.req('POST', '/api/console/heartbeat', { json: { device: this.device, version, status } });
   }
-  scan(uid) {
-    return this.req('POST', '/api/console/scan', { json: { uid, device: this.device } });
+  scan(uid, timeout = 15000) {
+    return this.req('POST', '/api/console/scan', { json: { uid, device: this.device }, timeout });
   }
   discs(editionId) {
     return this.req('GET', `/api/console/editions/${editionId}`);
@@ -76,6 +76,9 @@ class Vault {
   }
   tick(session, seconds, end = false) {
     return this.req('POST', `/api/console/sessions/${session}`, { json: { seconds, end } });
+  }
+  offlineSessions(sessions) {
+    return this.req('POST', '/api/console/sessions/offline', { json: { sessions, device: this.device } });
   }
   saveInfo(playerId, editionId) {
     return this.req('GET', `/api/console/saves/${playerId}/${editionId}`);

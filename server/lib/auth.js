@@ -107,7 +107,7 @@ const ROUTES = {
     ['GET', /^\/api\/console\/editions\/\d+$/],
     ['GET', /^\/api\/console\/chd\/\d+$/],
     ['GET', /^\/api\/console\/sbi\/\d+$/],
-    ['POST', /^\/api\/console\/sessions(\/\d+)?$/],
+    ['POST', /^\/api\/console\/sessions(\/\d+|\/offline)?$/],
     ['GET', /^\/api\/console\/saves\/\d+\/\d+(\/[a-z]+)?$/],
     ['PUT', /^\/api\/console\/saves\/\d+\/\d+\/[a-z]+$/],
     ['GET', /^\/api\/console\/bios(\/[^/]+)?$/],

@@ -86,6 +86,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `GET` | `/api/console/bios/:name` |
 | `GET` | `/api/console/chd/:dumpId` |
 | `DELETE` | `/api/console/devices/:name` |
+| `PATCH` | `/api/console/devices/:name` |
 | `GET` | `/api/console/editions/:id` |
 | `POST` | `/api/console/heartbeat` |
 | `GET` | `/api/console/keys` |
@@ -110,6 +111,7 @@ All routes need a session or a key. These routes are the exceptions: `/api/healt
 | `POST` | `/api/console/scan` |
 | `POST` | `/api/console/sessions` |
 | `POST` | `/api/console/sessions/:id` |
+| `POST` | `/api/console/sessions/offline` |
 | `POST` | `/api/console/settings` |
 | `POST` | `/api/console/tags` |
 | `DELETE` | `/api/console/tags/:uid` |

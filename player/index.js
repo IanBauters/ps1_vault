@@ -78,6 +78,12 @@ async function main() {
     try {
       const h = await network.startHotspot();
       state.hotspot = h;
+      if (player.hasCopy()) {
+        // a console with a copy of the vault plays straight away; the TV says how to set up Wi-Fi
+        await player.goOffline(`No Wi-Fi. To set it up, join "${h.ssid}" (password ${h.password}) and open ${h.address || 'http://10.42.0.1'}`);
+        console.log('[console] setup network on', h.ssid, '(playing from the copy)');
+        return;
+      }
       await screen.show({ kind: 'wifi', ...h, qr: wifiCode(h.ssid, h.password), message });
       console.log('[console] setup network on', h.ssid);
     } catch (e) {
@@ -123,10 +129,11 @@ async function main() {
         const w = new TagWatcher(reader);
         w.on('tag', (uid) => {
           console.log('[console] tag', uid);
-          if (cfg.ready && !state.hotspot) player.onTag(uid);
+          // on the setup network, a console with a copy of the vault still plays
+          if (cfg.ready && (!state.hotspot || player.hasCopy())) player.onTag(uid);
           else player.lastTag = uid;
         });
-        w.on('removed', (uid) => cfg.ready && !state.hotspot && player.onRemoved(uid));
+        w.on('removed', (uid) => cfg.ready && (!state.hotspot || player.hasCopy()) && player.onRemoved(uid));
         w.on('error', (e) => {
           state.readerError = e.message;
           console.warn('[console] reader:', e.message);
@@ -157,7 +164,8 @@ async function main() {
         state.offlineSince = Date.now();
         console.warn('[console] Wi-Fi connection lost');
       }
-      await state.showProblem('offline');
+      if (player.hasCopy()) await player.goOffline('No Wi-Fi: games on this console play as usual');
+      else await state.showProblem('offline');
       if (Date.now() - state.offlineSince > 60000 && Date.now() - state.lastReconnect > 60000) {
         state.lastReconnect = Date.now();
         console.log('[console] reconnecting the Wi-Fi');
@@ -200,7 +208,11 @@ async function main() {
           }
           continue;
         }
-        if (!network.onlineAddress()) await state.showProblem('offline');
+        if (player.hasCopy() && e.code === 'unreachable') {
+          // offline mode: the games on the console play as usual; a small line on the TV says so
+          if (state.problem) { state.problem = null; if (player.state === 'error') player.state = 'idle'; }
+          await player.goOffline(network.onlineAddress() ? null : 'No Wi-Fi: games on this console play as usual');
+        } else if (!network.onlineAddress()) await state.showProblem('offline');
         else await state.showProblem('novault', { hint: `Check that the NAS is on (${vault.base.replace(/^https?:\/\//, '')}). The console keeps trying.` });
       }
     }

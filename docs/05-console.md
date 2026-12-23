@@ -135,7 +135,31 @@ The new setting applies at the next power-on.
 - The console writes its power state to the SD card when it changes, and else every 5 minutes. The time of a sudden stop is correct to 5 minutes.
 - The Wi-Fi country comes from `wifi_country` in `ps1console.txt` (default `BE`).
 
-## 5.12 Problems and corrective actions
+## 5.12 Offline mode
+
+The console can play without the vault, for example at another house. It plays the games that are on its SD card.
+
+To prepare the console:
+
+1. At home, in the vault, open **Play** > **Devices**.
+2. Next to the console, click **Copy all games**. The button changes to **Keeps all games**.
+3. Wait until the line under the console shows **All N games are on the console**. The console copies the games when nobody plays. A game of 500 MB takes approximately one minute.
+
+NOTE: Without **Copy all games**, the console has only the games that you played on it.
+
+How it works:
+
+- At each check-in, the console keeps a copy of the tags, the players, the time limits and the settings on the SD card.
+- Without the vault, the TV shows a small line at the bottom: **No connection to the vault: games on this console play as usual**.
+- The console counts the play time itself. The time limits apply as usual. When the vault answers again, the console sends the play time and the saves. The vault counts each session one time only.
+- A game that is not on the SD card shows **This game is not on the console yet**.
+- A new tag that the console does not know shows **This disc is not known on the console**. Link it in the vault when the console is online again.
+- When the console starts and finds no known Wi-Fi, it plays from its copy. The TV shows the name and the password of its setup network. Join that network with your phone to set up the Wi-Fi of the other house.
+- With **Keeps all games**, the console does not remove these games to make room. If the SD card is too small, the line under the console shows how much space is necessary.
+
+CAUTION: Without the internet, the console has no correct time after a power loss. It then uses the last time that it knew. The daily time limit can then start a day late.
+
+## 5.13 Problems and corrective actions
 
 | Problem | Possible cause | Action |
 |---|---|---|

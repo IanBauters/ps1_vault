@@ -95,6 +95,9 @@ function svgFor(sc) {
     case 'notready':
       main = disc(W / 2, 380, 160) + head(sc.title ? 'Not ripped yet' : 'Nothing to play') + sub(sc.title ? `${sc.title} has no disc in the vault yet` : '');
       break;
+    case 'notoncard':
+      main = disc(W / 2, 380, 160) + head(sc.title || 'Not on the console', 660, 64) + sub(sc.line || '', 740, 34);
+      break;
     case 'stopped':
       main = disc(W / 2, 380, 160) + head('Game stopped') + sub('Lift the disc and put it back to play again');
       break;
@@ -150,6 +153,7 @@ function svgFor(sc) {
         `<text x="${W / 2}" y="650" font-size="60" font-weight="700" text-anchor="middle" fill="${ACC}" font-family="${FONT}">${esc(sc.address || 'http://ps1console.local')}</text>` +
         (sc.message ? sub(sc.message, 740, 32, DIM) : '');
   }
+  if (sc.offline) main += `<text x="${W / 2}" y="${H - M + 20}" font-size="28" text-anchor="middle" fill="${DIM}" font-family="${FONT}">${esc(sc.offline)}</text>`;
   const foot = sc.footer ? String(sc.footer).split('\n') : [];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
     <rect width="${W}" height="${H}" fill="#050608"/>${chip}${main}
