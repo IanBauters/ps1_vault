@@ -2,6 +2,13 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Console 0.5.1, vault 0.10.4
+
+- Console: The console removes the key and the Wi-Fi password from `ps1console.txt` also when the boot partition is read-only. Before, they stayed in the file.
+- Console: The console uses a key from `ps1console.txt` one time only. An old key in the file does not replace the key from pairing.
+- Console: When the vault does not know the key, the TV shows **The vault doesn't recognise this console**.
+- Vault: Contains console 0.5.1 for the automatic update.
+
 ## 2026-12-23: Vault 0.10.3, Android app 0.3.1
 
 - Vault: The vault finds the edge of cream booklet paper by its colour. Before, it used the edge of the print, and pages were cut too small or too large.

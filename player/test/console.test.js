@@ -269,6 +269,43 @@ test('reads ps1console.txt and keeps the Wi-Fi password off the card', async () 
   assert.equal(got, null);
 });
 
+test('a key from ps1console.txt is used once, and a read-only boot partition is opened to wipe it', async () => {
+  const { Config, withBootWritable } = require('../lib/config');
+  const dir = path.join(tmp, 'cfg-once');
+  const bootDir = path.join(tmp, 'boot-once');
+  fs.mkdirSync(bootDir, { recursive: true });
+  const bootFile = path.join(bootDir, 'ps1console.txt');
+  // a boot partition that could not be written: the key stays in the file
+  fs.writeFileSync(bootFile, 'vault_url=http://10.0.0.105:8095\nvault_key=old-key\n');
+  const c = new Config(dir);
+  await c.applyBootFile([bootFile], { wifi: async () => ({ ok: true }), hasWifi: async () => true });
+  assert.equal(c.get('vault_key'), 'old-key');
+  // the vault does not know that key: the console pairs and gets a new one
+  c.set({ vault_key: 'paired-key' });
+  // the wipe failed on the console: the old key is still in the file at the next start
+  fs.writeFileSync(bootFile, 'vault_url=http://10.0.0.105:8095\nvault_key=old-key\n');
+  // ...but it does not replace the paired key
+  const again = new Config(dir);
+  const r = await again.applyBootFile([bootFile], { wifi: async () => ({ ok: true }), hasWifi: async () => true });
+  assert.equal(again.get('vault_key'), 'paired-key');
+  assert.ok(!r.applied.includes('vault_key'));
+  // a new key typed in the file later is taken
+  fs.writeFileSync(bootFile, 'vault_key=new-key\n');
+  await again.applyBootFile([bootFile], { wifi: async () => ({ ok: true }), hasWifi: async () => true });
+  assert.equal(again.get('vault_key'), 'new-key');
+  // read-only mount: opened for writing, then closed again
+  const calls = [];
+  const mounts = () => `/dev/mmcblk0p1 ${bootDir} vfat ro,relatime 0 0\n`;
+  let ran = false;
+  await withBootWritable(bootFile, () => { ran = true; }, { mounts, exec: async (...a) => { calls.push(a.flat().join(' ')); } });
+  assert.ok(ran);
+  assert.deepEqual(calls, [`mount -o remount,rw ${bootDir}`, 'sync', `mount -o remount,ro ${bootDir}`]);
+  // already writable: nothing is remounted
+  calls.length = 0;
+  await withBootWritable(bootFile, () => {}, { mounts: () => `/dev/x ${bootDir} vfat rw 0 0\n`, exec: async (...a) => { calls.push(a); } });
+  assert.equal(calls.length, 0);
+});
+
 test('screens render', async () => {
   const { renderPng, wrap } = require('../lib/screen');
   assert.deepEqual(wrap('Walt Disney World Quest: Magical Racing Tour', 30), ['Walt Disney World Quest:', 'Magical Racing Tour']);

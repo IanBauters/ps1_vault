@@ -139,7 +139,7 @@ function svgFor(sc) {
       main = disc(W / 2, 380, 160) + head(sc.message || 'Can’t reach the vault') + sub(sc.hint || 'Check that the NAS is on. The console keeps trying.');
       break;
     case 'removed':
-      main = disc(W / 2, 380, 160) + head('This console was removed from the vault') + sub('Add it again: the next screen shows a new code');
+      main = disc(W / 2, 380, 160) + head('The vault doesn’t recognise this console') + sub('Add it again: the next screen shows a new code');
       break;
     case 'boot':
       main = disc(W / 2, H / 2, 120);

@@ -135,6 +135,8 @@ The new setting applies at the next power-on.
 |---|---|---|
 | The console restarts during a game. | The power supply is too weak. | Install a power supply with the correct power output. |
 | The console does not read the discs. | The wires or the switches of the reader are incorrect. | Examine the wires and the switches (refer to 5.3). |
+| The status page shows the reader, but **Last tag read** stays **—**. | The tag is too far from the antenna, or the reader gets too little power. | Hold the tag flat on the antenna side of the PN532. If the reader reads it there, put the tag nearer to the reader. Connect VCC to pin 2 (5 V) instead of pin 1. |
+| After each start, the TV shows **The vault doesn't recognise this console**. | An old key is in `ps1console.txt` (console 0.5.0 and earlier). | Add the console again in the vault. Console 0.5.1 and later uses a key from `ps1console.txt` one time only and removes it from the file. |
 | The TV shows a network error. | The Wi-Fi connection is lost. | The console tries to connect again automatically. If the error stays, examine the router. |
 | The console does not play the intro at power-on. | The intro is off, or the console has no BIOS. | In **Play** > **Devices**, set **Sony intro at power-on** to **On**. Upload a BIOS in **Settings** > **Emulation files**. |
 | You must see the version, the network or the reader on the TV. | - | Edit the player in **Play** > **Players**. Set **Technical details on the TV** to **Show**. |

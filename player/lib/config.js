@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const crypto = require('crypto');
 
 const run = promisify(execFile);
 
@@ -23,6 +24,7 @@ const DEFAULTS = {
   assets: '/opt/ps1console/retroarch',
   cache_gb: 0, // 0: keep as many games as fit, leaving 2 GB free
   setup_port: 80,
+  boot_key_used: '', // fingerprint of the last key taken from ps1console.txt: it is never taken twice
 };
 
 const TEMPLATE = `# PS1 Vault console settings.
@@ -50,28 +52,36 @@ reader=uart
 `;
 
 /** The boot partition is read-only on the console: open it for a moment to write, then close it again. */
-async function withBootWritable(file, fn) {
+async function withBootWritable(file, fn, { mounts = () => fs.readFileSync('/proc/mounts', 'utf8'), exec = run } = {}) {
   const dir = path.dirname(file);
   let reopened = false;
+  // Look at the mount itself: a write check on a read-only partition fails, and would skip the reopen.
+  let ro = false;
   try {
-    fs.accessSync(dir, fs.constants.W_OK);
-    const ro = fs.readFileSync('/proc/mounts', 'utf8').split('\n').some((l) => l.split(' ')[1] === dir && /(^|,)ro(,|$)/.test(l.split(' ')[3] || ''));
-    if (ro) {
-      await run('mount', ['-o', 'remount,rw', dir]);
-      reopened = true;
-    }
+    ro = mounts().split('\n').some((l) => l.split(' ')[1] === dir && /(^|,)ro(,|$)/.test(l.split(' ')[3] || ''));
   } catch {
-    /* not a mount point we manage (tests, older images) */
+    /* no /proc/mounts: not a Linux console (tests) */
+  }
+  if (ro) {
+    try {
+      await exec('mount', ['-o', 'remount,rw', dir]);
+      reopened = true;
+    } catch (e) {
+      console.warn('[config] could not open the boot partition for writing:', e.message);
+    }
   }
   try {
     return fn();
   } finally {
     if (reopened) {
-      await run('sync').catch(() => {});
-      await run('mount', ['-o', 'remount,ro', dir]).catch(() => {});
+      await exec('sync').catch(() => {});
+      await exec('mount', ['-o', 'remount,ro', dir]).catch(() => {});
     }
   }
 }
+
+/** A short fingerprint of a key, so the console can remember it used a key without keeping it twice. */
+const fingerprint = (k) => crypto.createHash('sha256').update(String(k)).digest('hex').slice(0, 16);
 
 function parse(text) {
   const out = {};
@@ -140,6 +150,13 @@ class Config {
     if (changes.reader && !['uart', 'i2c'].includes(changes.reader)) delete changes.reader;
     // another vault: the key of the old one is no use there, so the console gets added again
     if (changes.vault_url && this.v.vault_url && changes.vault_url !== this.v.vault_url && !changes.vault_key) changes.vault_key = '';
+    // a key from the file is used once: if it could not be wiped from the file, it must not
+    // replace the key the console got later by pairing
+    if (changes.vault_key) {
+      const fp = fingerprint(changes.vault_key);
+      if (fp === this.v.boot_key_used) delete changes.vault_key;
+      else changes.boot_key_used = fp;
+    }
     this.set(changes);
     // like the Wi-Fi password, the key is taken out of the file once the console has it
     if (v.vault_key) {
@@ -167,7 +184,7 @@ class Config {
         });
       }
     }
-    return { found: true, file: f, applied: Object.keys(changes), wifi: wifiResult };
+    return { found: true, file: f, applied: Object.keys(changes).filter((k) => k !== 'boot_key_used'), wifi: wifiResult };
   }
 }
 
@@ -204,4 +221,4 @@ async function applyWifi(ssid, password, country) {
   return { ok: true };
 }
 
-module.exports = { Config, parse, DEFAULTS, TEMPLATE, DATA, applyWifi, withBootWritable };
+module.exports = { Config, parse, DEFAULTS, TEMPLATE, DATA, applyWifi, withBootWritable, fingerprint };

@@ -31,7 +31,7 @@ class Vault {
         return r;
       }
       const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
-      if (r.status === 401) throw Object.assign(new Error(data?.code === 'revoked' ? 'This console was removed from the vault' : 'The vault doesn’t know this console'), { code: data?.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
+      if (r.status === 401) throw Object.assign(new Error(data?.code === 'revoked' ? 'The vault doesn’t recognise this console’s key' : 'The vault doesn’t know this console'), { code: data?.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
       if (!r.ok) throw Object.assign(new Error(data?.error || `Vault answered ${r.status}`), { status: r.status });
       return data;
     } catch (e) {
@@ -105,7 +105,7 @@ class Vault {
 
 async function refused(r) {
   const data = await r.json().catch(() => ({}));
-  return Object.assign(new Error(data.code === 'revoked' ? 'This console was removed from the vault' : 'The vault doesn’t know this console'), { code: data.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
+  return Object.assign(new Error(data.code === 'revoked' ? 'The vault doesn’t recognise this console’s key' : 'The vault doesn’t know this console'), { code: data.code === 'revoked' ? 'revoked' : 'unpaired', status: 401 });
 }
 
 const sha1File = (f) => crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex');
