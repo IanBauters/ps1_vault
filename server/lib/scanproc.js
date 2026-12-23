@@ -479,6 +479,52 @@ async function render(file, proc) {
   return buf;
 }
 
+/** Share of dark pixels in a band along each edge (2–9 % in from the edge). */
+async function edgeDarkness(buf) {
+  const { data, info } = await sharp(buf, { limitInputPixels: false }).resize(400, 400, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width;
+  const H = info.height;
+  const b0 = Math.round(W * 0.02);
+  const b1 = Math.round(W * 0.09);
+  const share = (f) => {
+    let d = 0;
+    let n = 0;
+    for (let a = Math.round(H * 0.05); a < H * 0.95; a++) {
+      for (let b = b0; b < b1; b++) {
+        const [x, y] = f(a, b);
+        n++;
+        if (data[y * W + x] < 70) d++;
+      }
+    }
+    return d / n;
+  };
+  return { left: share((a, b) => [b, a]), right: share((a, b) => [W - 1 - b, a]), top: share((a, b) => [a, b]), bottom: share((a, b) => [a, H - 1 - b]) };
+}
+
+/**
+ * Front covers: the black PlayStation band. PAL fronts have it along the bottom, US fronts as a spine on the left;
+ * both carry the word PlayStation. Returns the clockwise turn, or null when there is no clear band.
+ */
+async function frontTurnByBand(buf) {
+  if (!(await hasOcr())) return null;
+  const dark = await edgeDarkness(buf);
+  const edges = Object.entries(dark).sort((a, b) => b[1] - a[1]);
+  if (edges[0][1] < 0.6 || edges[0][1] - edges[1][1] < 0.2) return null;
+  const toBottom = { bottom: 0, left: 270, top: 180, right: 90 }[edges[0][0]];
+  const reads = async (turn, where) => {
+    const img = await sharp(buf, { limitInputPixels: false }).rotate(turn).png({ compressionLevel: 1 }).toBuffer();
+    const m = await sharp(img).metadata();
+    const h = Math.round(m.height * 0.16);
+    const band = await sharp(img).extract({ left: 0, top: where === 'bottom' ? m.height - h : 0, width: m.width, height: h }).toBuffer();
+    const words = await ocrWords(band, { psm: 11, maxSide: 2000 });
+    return words.some((w) => /play\s*station/i.test(w.text) && w.conf >= 40);
+  };
+  if (await reads(toBottom, 'bottom')) return { turn: toBottom, layout: 'band at the bottom (PAL)' };
+  const flipped = (toBottom + 180) % 360;
+  if (await reads(flipped, 'top')) return { turn: (flipped + 270) % 360, layout: 'spine on the left (US)' };
+  return null;
+}
+
 /** Full processing of one single-item scan (not booklet sheets). */
 async function processSingle(file, det, type, log = () => {}) {
   if (type === 'disc' || type === 'disc_bottom') {
@@ -498,8 +544,9 @@ async function processSingle(file, det, type, log = () => {}) {
   let candidates = [0, 90, 180, 270];
   if (type === 'back') candidates = portrait ? [90, 270] : [0, 180];
   const straight = await cutStraight(file, det.rect);
-  const up = await uprightTurn(straight, candidates);
-  const proc = { type, rect: det.rect, turn: up.turn, sure: up.sure };
+  const band = type === 'front' ? await frontTurnByBand(straight) : null;
+  const up = band ? { turn: band.turn, sure: true } : await uprightTurn(straight, candidates);
+  const proc = { type, rect: det.rect, turn: up.turn, sure: up.sure, method: band ? 'band' : 'text' };
   const buffer = up.turn ? await sharp(straight, { limitInputPixels: false }).rotate(up.turn).png({ compressionLevel: 1 }).toBuffer() : straight;
   return { buffer, proc };
 }

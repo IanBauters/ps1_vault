@@ -129,7 +129,7 @@ The vault does these steps for each flatbed scan:
    | Circle, approximately 12 cm, dark | Disc bottom |
 
 3. It straightens the item and crops it.
-4. It turns the item upright. It uses text recognition to find the correct direction.
+4. It turns the item upright. For a front, it uses the black PlayStation band: at the bottom on PAL fronts, on the left on US fronts. For other items, and for fronts without this band, it uses text recognition.
 5. For a disc, it finds the PlayStation logo block and makes the print level. If the disc has no logo block, it finds the angle where the most text is readable.
 6. For booklet sheets, it cuts each sheet into two pages. It reads the page numbers and puts the pages in sequence. On a sheet side, the left page has an even number, and the sum of the two numbers is the number of pages plus 1. If a page number is not readable, the vault uses the sequence of the scans.
 7. If there is no front scan, the first page of the booklet becomes the front.

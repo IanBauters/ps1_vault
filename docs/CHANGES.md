@@ -2,6 +2,10 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.2
+
+- Vault: The vault turns front scans upright by the black PlayStation band. Before, text recognition sometimes turned a front by 90°.
+
 ## 2026-12-23: Vault 0.10.1
 
 - Vault: **Add game** has a **Serial** field. The vault fills in the game from the Redump list and PlayStation DataCenter (refer to 3.2.1).
