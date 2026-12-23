@@ -10,6 +10,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const mono = () => performance.now();
 
 /** Europe, America or Japan, from the edition's region or its serial. */
+const INTRO_REST_MS = Number(process.env.PS1CONSOLE_INTRO_MS || 4500);
+
 function gameRegion(e = {}) {
   const r = String(e.region || '').toLowerCase();
   if (/pal|europe|uk|france|germany|spain|italy|netherlands|australia/.test(r)) return 'Europe';
@@ -79,6 +81,11 @@ class Player extends EventEmitter {
     this.settings = r.settings || this.settings;
     this.vaultPlayer = r.player;
     await this.syncBios(r.bios || [], r.bios_info || []);
+    // once after power-on: the Sony diamond and its chime, from the console's own BIOS
+    if (!this.introChecked) {
+      this.introChecked = true;
+      if (this.settings.intro !== false) setImmediate(() => this.serial(() => this.intro()));
+    }
     if (r.known && !['playing', 'loading', 'saving'].includes(this.state)) this.cleanUp(r.known);
     // back to the default player after a while without a disc
     if (this.state !== 'playing' && this.state !== 'loading' && !this.disc && mono() - this.lastActivity > this.settings.reset_minutes * 60000) {
@@ -116,6 +123,39 @@ class Player extends EventEmitter {
     const pick = [...list].sort((a, b) => fit(b) - fit(a) || ver(b) - ver(a))[0];
     fs.copyFileSync(path.join(dir, 'bios', pick.name), path.join(dir, 'scph1001.bin'));
     return pick.name;
+  }
+
+  /**
+   * The PlayStation's start-up: the BIOS without a disc plays the Sony diamond with its chime
+   * (synthesised live by the console, not a recording). Only once per power-on, and only when the
+   * console has a BIOS from the vault and nothing else is going on.
+   */
+  async intro() {
+    const mark = process.env.PS1CONSOLE_INTRO_MARK || '/run/ps1console-intro-done';
+    if (fs.existsSync(mark)) return false; // already played since power-on (a software update restarts us)
+    try { fs.writeFileSync(mark, new Date().toISOString()); } catch { /* /run is always there on the console */ }
+    if (this.disc || this.state !== 'idle' || this.emu.running) return false;
+    const bios = this.placeBios({ region: 'PAL' });
+    if (!bios) return false; // the emulator's built-in BIOS has no intro
+    const tmp = path.join(this.paths.cache || this.paths.system, 'intro');
+    fs.mkdirSync(tmp, { recursive: true });
+    // the core needs a disc to start the BIOS: a tiny one of our own, with a program that only waits
+    const disc = require('./introdisc').ensure(path.join(tmp, 'intro.iso'));
+    this.state = 'intro';
+    this.screen.pause();
+    try {
+      await this.emu.start(disc, { saveDir: tmp, stateDir: tmp, coreOptions: require('./emulator').INTRO_CORE_OPTIONS });
+      // start() returns four seconds after RetroArch starts; the diamond and chime take about eight
+      await new Promise((r) => setTimeout(r, INTRO_REST_MS));
+      await this.emu.stop({ timeout: 4000 });
+    } catch (e) {
+      this.log.warn('[console] no intro:', e.message);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      this.screen.resume();
+      if (this.state === 'intro') this.showIdle();
+    }
+    return true;
   }
 
   show(sc) {

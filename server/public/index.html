@@ -1032,7 +1032,11 @@ const Views = {
         </ol></div>
     </div></div>`;
     if (tab === 'devices') body = `<div class="cgrid"><div>
-      <div class="panel"><div class="panel-h"><h3>Consoles</h3></div>${devices}</div>
+      <div class="panel"><div class="panel-h"><h3>Consoles</h3></div>${devices}
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+          <label for="introSet" style="font-size:13.5px;font-weight:500">Sony intro at power-on</label>
+          <select id="introSet" data-console-set="intro" style="width:auto"><option value="on" ${o.settings.intro !== false ? 'selected' : ''}>On</option><option value="off" ${o.settings.intro === false ? 'selected' : ''}>Off</option></select>
+          <span class="hint">The diamond and chime from the console's own BIOS, once after it starts.</span></div></div>
       <div class="panel"><div class="panel-h"><h3>Apps</h3></div>
         ${S.appKeys.length ? S.appKeys.map(appRow).join('') : '<p class="hint" style="margin:0">No Mac or phone added yet.</p>'}</div>
     </div><div>

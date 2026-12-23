@@ -180,6 +180,8 @@ function settings() {
     default_player: def ? Number(def) : null,
     // after this many idle minutes without a disc the console goes back to the default player
     reset_minutes: Number(store.setting('console_reset_minutes') || 10),
+    // the Sony diamond with its chime, played from the console's own BIOS, once at power-on
+    intro: store.setting('console_intro') !== '0',
   };
 }
 
@@ -194,6 +196,7 @@ function saveSettings(body) {
     if (!(m >= 1 && m <= 240)) throw Object.assign(new Error('Pick between 1 and 240 minutes'), { status: 400 });
     store.setting('console_reset_minutes', String(m));
   }
+  if (body.intro !== undefined) store.setting('console_intro', body.intro === false || body.intro === '0' || body.intro === 'off' ? '0' : '1');
   return settings();
 }
 

@@ -119,11 +119,18 @@ class Emulator extends EventEmitter {
     return !!this.proc;
   }
   /** Start a game. Resolves once it has been running for a few seconds (or rejects if it died straight away). */
-  async start(content, { saveDir, stateDir }) {
+  async start(content, { saveDir, stateDir, coreOptions = null }) {
     if (this.proc) throw new Error('A game is already running');
     this.writeConfig();
     const launch = path.join(this.configDir, 'launch.cfg');
-    fs.writeFileSync(launch, `savefile_directory = "${saveDir}"\nsavestate_directory = "${stateDir}"\n`);
+    let extra = '';
+    if (coreOptions) {
+      // core options for this start only, for example the BIOS boot logo for the intro
+      const f = path.join(this.configDir, 'launch-core-options.cfg');
+      fs.writeFileSync(f, coreOptions);
+      extra = `core_options_path = "${f}"\nsavestate_auto_save = "false"\nsavestate_auto_load = "false"\n`;
+    }
+    fs.writeFileSync(launch, `savefile_directory = "${saveDir}"\nsavestate_directory = "${stateDir}"\n${extra}`);
     for (let attempt = this.wrapperIndex; attempt < this.wrappers.length; attempt++) {
       const [cmd, ...pre] = this.wrappers[attempt].length ? this.wrappers[attempt] : [this.retroarch];
       const args = [...(this.wrappers[attempt].length ? [...pre, this.retroarch] : []), '--config', path.join(this.configDir, 'retroarch.cfg'), '--appendconfig', launch, '-L', this.core, content];
@@ -206,4 +213,7 @@ class Emulator extends EventEmitter {
   }
 }
 
-module.exports = { Emulator, baseConfig, sendCommand, hdmiDevice, CMD_PORT };
+/** Core options for the intro: as for a game, but with the BIOS boot logo (the Sony diamond and chime). */
+const INTRO_CORE_OPTIONS = CORE_OPTIONS.replace('pcsx_rearmed_show_bios_bootlogo = "disabled"', 'pcsx_rearmed_show_bios_bootlogo = "enabled"');
+
+module.exports = { Emulator, baseConfig, sendCommand, hdmiDevice, CMD_PORT, CORE_OPTIONS, INTRO_CORE_OPTIONS };

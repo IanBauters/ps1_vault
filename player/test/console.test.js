@@ -11,6 +11,10 @@ const SERVER = path.join(__dirname, '..', '..', 'server');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps1console-'));
 const vaultEnv = { ...process.env, DATA_DIR: path.join(tmp, 'vault'), INBOX_DIR: path.join(tmp, 'inbox'), PORT: '18094', VAULT_PASSWORD: 'pw', PLAYER_DIR: path.join(__dirname, '..') };
 const base = 'http://127.0.0.1:18094';
+// the power-on intro plays once per boot: the tests choose when, and keep it short
+process.env.PS1CONSOLE_INTRO_MARK = path.join(tmp, 'intro-done');
+process.env.PS1CONSOLE_INTRO_MS = '200';
+fs.writeFileSync(process.env.PS1CONSOLE_INTRO_MARK, 'skip');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 8000, what = 'condition') => {
   const end = Date.now() + ms;
@@ -450,4 +454,58 @@ test('the settings page: nothing secret, and changes need the code from the TV',
   } finally {
     server.close();
   }
+});
+
+test('power-on intro: the BIOS plays the Sony diamond once, from a disc of our own', async () => {
+  const { Vault } = require('../lib/vault');
+  const { Emulator } = require('../lib/emulator');
+  const { Player } = require('../lib/player');
+  const { build } = require('../lib/introdisc');
+  const data = path.join(tmp, 'console-intro');
+  const paths = { games: path.join(data, 'games'), saves: path.join(data, 'saves'), system: path.join(data, 'system'), retroarch: path.join(data, 'retroarch') };
+  const raLog = path.join(tmp, 'ra-intro.log');
+  process.env.FAKE_RA_LOG = raLog;
+  const shown = [];
+  const screen = { show: (sc) => shown.push(sc.kind), pause() { shown.push('paused'); }, resume() { shown.push('resumed'); } };
+  const made = await api('POST', '/api/console/keys', { name: 'Intro TV' });
+  const make = () => new Player({
+    vault: new Vault({ url: base, key: made.key, device: 'Intro TV' }),
+    emulator: new Emulator({ retroarch: path.join(__dirname, 'fake-retroarch.js'), core: '/nonexistent/core.so', configDir: paths.retroarch, systemDir: paths.system, wrappers: [[]] }),
+    screen, paths, version: '0.1.0', log: { log() {}, warn() {}, error: console.error },
+  });
+  const intros = () => (fs.existsSync(raLog) ? fs.readFileSync(raLog, 'utf8').split('\n').filter((l) => l.includes('intro.iso')).length : 0);
+
+  // the disc is a valid ISO 9660 image with our own SYSTEM.CNF and nothing from Sony
+  const img = build();
+  assert.equal(img.toString('ascii', 16 * 2048 + 1, 16 * 2048 + 6), 'CD001');
+  assert.match(img.toString('ascii', 21 * 2048, 21 * 2048 + 26), /^BOOT = cdrom:\\INTRO\.EXE;1/);
+  assert.equal(img.toString('ascii', 22 * 2048, 22 * 2048 + 8), 'PS-X EXE');
+
+  fs.rmSync(process.env.PS1CONSOLE_INTRO_MARK, { force: true }); // a fresh power-on
+  const p = make();
+  await p.heartbeat();
+  await until(() => intros() === 1, 10000, 'the intro');
+  await until(async () => (await p.queue, p.state === 'idle'), 10000, 'back to idle');
+  const opts = fs.readFileSync(path.join(paths.retroarch, 'launch-core-options.cfg'), 'utf8');
+  assert.match(opts, /pcsx_rearmed_show_bios_bootlogo = "enabled"/);
+  assert.match(fs.readFileSync(path.join(paths.retroarch, 'launch.cfg'), 'utf8'), /savestate_auto_save = "false"/);
+  assert.deepEqual(shown.slice(0, 3), ['paused', 'resumed', 'idle']);
+  assert.ok(!fs.existsSync(path.join(paths.system, 'intro')), 'nothing of the intro is left behind');
+
+  // once per power-on: another heartbeat, or a restarted console program, plays nothing
+  await p.heartbeat();
+  const again = make();
+  await again.heartbeat();
+  await again.queue;
+  assert.equal(intros(), 1);
+
+  // switched off in the vault: nothing after the next power-on
+  await api('POST', '/api/console/settings', { intro: 'off' });
+  fs.rmSync(process.env.PS1CONSOLE_INTRO_MARK, { force: true });
+  const off = make();
+  await off.heartbeat();
+  await off.queue;
+  assert.equal(intros(), 1);
+  assert.equal((await api('GET', '/api/console/overview')).settings?.intro ?? false, false);
+  fs.writeFileSync(process.env.PS1CONSOLE_INTRO_MARK, 'skip');
 });

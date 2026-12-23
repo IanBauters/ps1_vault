@@ -2,6 +2,12 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Console 0.5.0, vault 0.9.5
+
+- Console: At power-on, the console plays the Sony diamond and its chime from your BIOS (refer to 5.10).
+- Console: The intro plays one time after each power-on. Without a BIOS, the console does not play it.
+- Vault: New setting **Sony intro at power-on** in **Play** > **Devices**. The default is **On**.
+
 ## 2026-12-21: PS1 Disc Tool 0.2.4, documentation
 
 - PS1 Disc Tool: The drive line, **Vault** and **Eject** stay at the top of the window.

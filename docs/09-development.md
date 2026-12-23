@@ -38,6 +38,8 @@
 | `settings.js` | Settings actions, for example a new check of all tracks. |
 | `pbp` | Makes PSP files. |
 
+The console software (`player/lib`) has the module `introdisc.js`. It makes the small disc image for the intro at power-on. The image contains only data that the module writes itself.
+
 ## 9.3 Run the tests
 
 1. Open a terminal in the folder `server`.

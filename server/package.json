@@ -1,6 +1,6 @@
 {
   "name": "ps1-vault",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Self-hosted vault for PS1 discs: rips, scans and PSP/DuckStation downloads",
   "main": "index.js",
   "directories": {

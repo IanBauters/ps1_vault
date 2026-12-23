@@ -105,18 +105,36 @@ The vault keeps the memory card saves and the last save state of each player and
 
 The first time you play a game, the vault makes a CHD file. The console copies it to the SD card. When the card is full, the console deletes the games that you played longest ago. The games stay in the vault.
 
-## 5.10 Power loss and updates
+## 5.10 Sony intro at power-on
+
+When the console starts, it plays the Sony diamond and its chime one time. The BIOS of the console makes the picture and the sound. The intro takes approximately 8 seconds. Then the TV shows the disc screen.
+
+- The console uses the BIOS that you uploaded to the vault. The console software does not contain the intro.
+- The core of the emulator starts the BIOS only with a disc. For the intro, the console makes a small disc image of its own. The image has a program that only waits.
+- The intro plays only one time after each power-on. It does not play after a game or after a software update.
+- If the console has no BIOS, it does not play the intro.
+- If you put a disc on the reader during the intro, the game starts after the intro.
+
+To switch the intro on or off:
+
+1. In the vault, open **Play** > **Devices**.
+2. In **Sony intro at power-on**, select **On** or **Off**.
+
+The new setting applies at the next power-on.
+
+## 5.11 Power loss and updates
 
 - The system partitions of the card are read-only. A power loss does not damage them.
 - The settings, the games and the updates are on a separate data partition.
 - When the vault gets a new version, the console updates itself when it is not in use.
 - The console installs only updates with a valid signature. Refer to chapter 7.
 
-## 5.11 Problems and corrective actions
+## 5.12 Problems and corrective actions
 
 | Problem | Possible cause | Action |
 |---|---|---|
 | The console restarts during a game. | The power supply is too weak. | Install a power supply with the correct power output. |
 | The console does not read the discs. | The wires or the switches of the reader are incorrect. | Examine the wires and the switches (refer to 5.3). |
 | The TV shows a network error. | The Wi-Fi connection is lost. | The console tries to connect again automatically. If the error stays, examine the router. |
+| The console does not play the intro at power-on. | The intro is off, or the console has no BIOS. | In **Play** > **Devices**, set **Sony intro at power-on** to **On**. Upload a BIOS in **Settings** > **Emulation files**. |
 | You must see the version, the network or the reader on the TV. | - | Edit the player in **Play** > **Players**. Set **Technical details on the TV** to **Show**. |
