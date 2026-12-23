@@ -69,7 +69,9 @@ async function detect(input) {
   const s = WORK_DPI / src.dpi;
   const w = Math.max(1, Math.round(src.width * s));
   const h = Math.max(1, Math.round(src.height * s));
-  const { data } = await sharp(src.input, { limitInputPixels: false }).resize(w, h).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const rgb = await sharp(src.input, { limitInputPixels: false }).resize(w, h).removeAlpha().toColourspace('srgb').raw().toBuffer();
+  src.rgb = rgb;
+  const { data } = await sharp(rgb, { raw: { width: w, height: h, channels: 3 } }).greyscale().raw().toBuffer({ resolveWithObject: true });
   const pxcm = WORK_DPI / 2.54;
   const mats = [];
   const keep = (m) => (mats.push(m), m);
@@ -128,9 +130,25 @@ async function detect(input) {
       sum += gd[i];
       if (gd[i] > 170) light++;
     }
+    // Booklet paper is cream on a white lid: its edge hardly shows in brightness, but clearly in yellowness.
+    const paper = paperRect(cv, src, w, h, keep);
+    if (paper && typeOf({ cm: { w: paper.w / pxcm, h: paper.h / pxcm }, roundness: 0 }) === 'booklet_sheet') {
+      return {
+        dpi: src.dpi,
+        width: src.width,
+        height: src.height,
+        rect: { cx: paper.cx / s, cy: paper.cy / s, w: paper.w / s, h: paper.h / s, angle: paper.angle },
+        cm: { w: +(paper.w / pxcm).toFixed(2), h: +(paper.h / pxcm).toFixed(2) },
+        roundness: +roundness.toFixed(3),
+        mean: 255,
+        lightShare: 1,
+        by: 'paper',
+      };
+    }
     const wcm = rr.w / pxcm;
     const hcm = rr.h / pxcm;
     return {
+      by: 'edges',
       dpi: src.dpi,
       width: src.width,
       height: src.height,
@@ -143,6 +161,48 @@ async function detect(input) {
   } finally {
     for (const m of mats) m.delete();
   }
+}
+
+/**
+ * The outline of cream paper by its yellowness (b* in Lab): the largest yellowish area.
+ * Returns a rectangle in working pixels, or null.
+ */
+function paperRect(cv, src, w, h, keep) {
+  if (!src.rgb) return null;
+  const rgb = keep(cv.matFromArray(h, w, cv.CV_8UC3, src.rgb));
+  const lab = keep(new cv.Mat());
+  cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
+  const ch = keep(new cv.MatVector());
+  cv.split(lab, ch);
+  const b = ch.get(2);
+  keep(b);
+  const bb = keep(new cv.Mat());
+  cv.GaussianBlur(b, bb, new cv.Size(9, 9), 0);
+  const m = keep(new cv.Mat());
+  cv.threshold(bb, m, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+  cv.morphologyEx(m, m, cv.MORPH_OPEN, keep(cv.Mat.ones(9, 9, cv.CV_8U)));
+  cv.morphologyEx(m, m, cv.MORPH_CLOSE, keep(cv.Mat.ones(25, 25, cv.CV_8U)));
+  const cs = keep(new cv.MatVector());
+  const hier = keep(new cv.Mat());
+  cv.findContours(m, cs, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+  let best = null;
+  let bestArea = 0;
+  for (let i = 0; i < cs.size(); i++) {
+    const c = cs.get(i);
+    const a = cv.contourArea(c);
+    if (a > bestArea) {
+      if (best) best.delete();
+      best = c;
+      bestArea = a;
+    } else c.delete();
+  }
+  if (!best) return null;
+  keep(best);
+  const hull = keep(new cv.Mat());
+  cv.convexHull(best, hull, false, true);
+  const r = normRect(cv, cv.minAreaRect(hull));
+  // the paper must fill its rectangle: a blob of yellow artwork does not
+  return cv.contourArea(hull) / (r.w * r.h) > 0.95 ? r : null;
 }
 
 /** What the item is, from its shape and size. */

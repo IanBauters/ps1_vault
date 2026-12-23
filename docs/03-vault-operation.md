@@ -117,7 +117,7 @@ Use these settings on the flatbed scanner (for example the Epson Perfection V39)
 
 The vault does these steps for each flatbed scan:
 
-1. It finds the item on the glass. It ignores dust, hairs and the line at the edge of the glass. Only shapes that are larger than 2 cm by 1 cm count.
+1. It finds the item on the glass. It ignores dust, hairs and the line at the edge of the glass. Only shapes that are larger than 2 cm by 1 cm count. For cream booklet paper, it finds the edge of the paper by its colour, because the edge is almost not visible against the white lid.
 2. It measures the item and identifies it:
 
    | Shape and size | Identification |
@@ -152,6 +152,8 @@ When the vault is not sure about a scan, **N to check** shows next to **Scans** 
 3. Close the check screen.
 
 The vault makes the scan again from the original after each change. After a change to the booklet, the vault makes the booklet PDF again.
+
+To make all booklet pages again from the stored sheet scans, click **Make the booklet again** at the top of the check screen. Use this after an update of the scan processing. You do not have to scan or upload the sheets again. The vault replaces the pages and their turns and sequence.
 
 ### 3.6.4 Reader text of the booklet
 
@@ -199,6 +201,16 @@ The scale is **Mint**, **Very good**, **Good**, **Fair**, **Poor** and **Missing
 | **Missing** | You do not have this part. For example, the booklet is not in the case. |
 
 NOTE: Write the cause of a **Fair** or **Poor** condition in the notes of the game.
+
+**Case origin** tells if the case is the original case:
+
+| Case origin | Description |
+|---|---|
+| **Original** | The case and the black tray are original. |
+| **New case, original tray** | The clear case is a replacement. The black tray with the PlayStation logo is original. |
+| **Replacement** | The case and the tray are replacements. |
+
+The **Case** condition is about wear. **Case origin** is about the parts. Set the two values independently. The vault cannot find the case origin from the scans.
 
 ## 3.9 Downloads
 

@@ -557,6 +557,7 @@ const APP_NAME = document.title;
 const FRANCHISES = [{ id: 'Disney', icon: 'castle', hue: 220 }, { id: 'Pixar', icon: 'lamp', hue: 35 }, { id: 'Star Wars', icon: 'saber', hue: 0 }];
 const REGIONS = ['PAL', 'NTSC-U', 'NTSC-J'];
 const CONDITIONS = ['', 'Mint', 'Very good', 'Good', 'Fair', 'Poor', 'Missing'];
+const CASE_ORIGINS = ['', 'Original', 'New case, original tray', 'Replacement'];
 const KIND_LABEL = { front: 'Front', back: 'Back', spine: 'Spine', disc: 'Disc print', disc_bottom: 'Disc bottom', inlay: 'Inlay', booklet_page: 'Booklet page', screenshot: 'Screenshot', other: 'Other' };
 const KIND_ORDER = ['front', 'back', 'spine', 'disc', 'disc_bottom', 'inlay', 'other'];
 const frOf = (id) => FRANCHISES.find(f => f.id === id) || FRANCHISES[0];
@@ -1231,7 +1232,8 @@ function sidePanels(g) {
     </div>
     <div class="panel"><div class="panel-h"><h3>Condition</h3></div>
       ${g.editions.length > 1 ? `<p class="hint" style="margin:-6px 0 10px">${esc(edName(e))}</p>` : ''}
-      <div class="cond">${[['cond_disc', 'Disc'], ['cond_case', 'Case'], ['cond_booklet', 'Booklet']].map(([k, l]) => `<div class="f"><label>${l}</label><select data-cond="${k}" data-id="${e.id}">${CONDITIONS.map(c => `<option ${e[k] === c ? 'selected' : ''} value="${c}">${c || '—'}</option>`).join('')}</select></div>`).join('')}</div></div>
+      <div class="cond">${[['cond_disc', 'Disc'], ['cond_case', 'Case'], ['cond_booklet', 'Booklet']].map(([k, l]) => `<div class="f"><label>${l}</label><select data-cond="${k}" data-id="${e.id}">${CONDITIONS.map(c => `<option ${e[k] === c ? 'selected' : ''} value="${c}">${c || '—'}</option>`).join('')}</select></div>`).join('')}
+        <div class="f"><label title="Is the case the original one? Many cases are swapped but keep the original black PlayStation tray.">Case origin</label><select data-cond="case_origin" data-id="${e.id}">${CASE_ORIGINS.map(c => `<option ${(e.case_origin || '') === c ? 'selected' : ''} value="${c}">${c || '—'}</option>`).join('')}</select></div></div></div>
     ${x?.description ? `<div class="panel"><div class="panel-h"><h3>Description</h3></div><p class="desc clamp" id="descText">${esc(x.description)}</p><button class="link" data-act="more-desc" style="margin-top:6px">Read more</button></div>` : ''}
     <div class="panel"><div class="panel-h"><h3>About</h3></div>
       ${g.notes ? `<p class="about">${esc(g.notes)}</p>` : ''}
@@ -1613,6 +1615,7 @@ function checker(edId) {
   document.body.appendChild(v);
   const ed = () => S.game.editions.find(x => x.id === edId);
   const busy = new Set();
+  let redoing = false;
   const tile = (s, i, pages) => {
     const disc = s.kind === 'disc' || s.kind === 'disc_bottom';
     const flag = s.proc && !s.proc.sure && !s.proc.checked ? '<span class="warnmark">Check</span>' : '';
@@ -1632,7 +1635,8 @@ function checker(edId) {
     const e = ed();
     const covers = e.scans.filter(x => x.proc && x.kind !== 'booklet_page');
     const pages = e.scans.filter(x => x.kind === 'booklet_page');
-    v.innerHTML = `<div class="vbar"><b>Check scans · ${esc(edName(e))}</b><button class="btn ghost sm" data-cact="close" aria-label="Close">${ic('x')}</button></div>
+    const fromSheets = pages.some(x => x.proc?.type === 'booklet_sheet');
+    v.innerHTML = `<div class="vbar"><b>Check scans · ${esc(edName(e))}</b>${fromSheets ? `<button class="btn ghost sm" data-cact="again" ${redoing ? 'disabled' : ''}>${ic('refresh')} ${redoing ? 'Making the booklet again…' : 'Make the booklet again'}</button>` : ''}<button class="btn ghost sm" data-cact="close" aria-label="Close">${ic('x')}</button></div>
       <div class="chint">Turn what lies wrong, move pages that are out of order, and set the disc's angle with the slider. A tick marks a scan as checked. Originals never change.</div>
       <div class="cgrid">${covers.map((x, i) => tile(x, i, pages)).join('')}${pages.map((x, i) => tile(x, i, pages)).join('')}</div>`;
   };
@@ -1642,6 +1646,19 @@ function checker(edId) {
     const b = ev.target.closest('[data-cact]'); if (!b) return;
     const a = b.dataset.cact;
     if (a === 'close') { v.remove(); render(); return; }
+    if (a === 'again') {
+      try {
+        const r = await api('POST', `api/editions/${edId}/booklet/again`);
+        redoing = true; draw();
+        watchJob(r.jobId, async (j) => {
+          if (j.status !== 'done' && j.status !== 'failed') return;
+          redoing = false;
+          if (j.status === 'failed') toast(j.message || 'That did not work'); else toast('Booklet made again from your scans');
+          if (document.body.contains(v)) await refresh();
+        });
+      } catch (err) { toast(err.message); }
+      return;
+    }
     const sid = Number(b.closest('[data-sid]')?.dataset.sid);
     const s = ed().scans.find(x => x.id === sid); if (!s) return;
     if (a === 'turn') {

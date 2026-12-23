@@ -49,6 +49,8 @@ If you have the game but the vault does not know the barcode:
 
 If the case has no barcode, tap **No barcode? Search by title instead**.
 
+The card of an edition shows its condition, for example "Disc good · Case good · new case, original tray · Booklet missing".
+
 ## 6.6 Read the booklet
 
 When an edition has booklet scans or reader text, its card shows **Read the booklet**.

@@ -85,6 +85,30 @@ test('detects, measures and straightens items on the glass, ignoring dust and ha
   assert.strictEqual(sp.typeOf(await sp.detect(bottom)), 'disc_bottom');
 });
 
+test('a cream booklet sheet is measured by its paper, not by its print', async () => {
+  const dir = path.join(tmp, 'paper');
+  fs.mkdirSync(dir);
+  const W = cm(21);
+  const H = cm(29.7);
+  const [x, y] = [cm(10), cm(14)];
+  const w = cm(12);
+  const h = cm(24);
+  // cream paper, faint against the white lid; the print stops 1.5 cm before the edges
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#fbfbfb"/>
+    <g transform="rotate(0.8 ${x} ${y})"><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" fill="#f2ead6"/>
+    <rect x="${x - w / 2 + cm(1.5)}" y="${y - h / 2 + cm(1.5)}" width="${w - cm(3)}" height="${h - cm(3)}" fill="none" stroke="#333" stroke-width="6"/></g>
+    <line x1="${cm(19)}" y1="${cm(27)}" x2="${cm(20)}" y2="${cm(28.5)}" stroke="#222" stroke-width="2"/></svg>`;
+  const f = path.join(dir, 'sheet.png');
+  await sharp(Buffer.from(svg)).withMetadata({ density: DPI }).png().toFile(f);
+  const d = await sp.detect(f);
+  assert.strictEqual(d.by, 'paper');
+  assert.strictEqual(sp.typeOf(d), 'booklet_sheet');
+  const long = Math.max(d.cm.w, d.cm.h);
+  const short = Math.min(d.cm.w, d.cm.h);
+  assert.ok(Math.abs(long - 24) < 0.2 && Math.abs(short - 12) < 0.2, JSON.stringify(d.cm));
+  assert.ok(Math.abs(d.rect.angle - 0.8) < 0.3 || Math.abs(Math.abs(d.rect.angle) - 0.8) < 0.3, `angle ${d.rect.angle}`);
+});
+
 test('a scan set named by serial goes to that edition, keeps originals and can be turned', async () => {
   const { lastInsertRowid: gid } = store.run("INSERT INTO games(title, franchise) VALUES('Test Game', 'Disney')");
   const { lastInsertRowid: eid } = store.run("INSERT INTO editions(game_id, label, serial, owned) VALUES(?, 'Original', 'SLES-01234', 1)", gid);
@@ -119,4 +143,10 @@ test('real scan set: every scan is recognised and the booklet comes out in readi
   const pages = store.all("SELECT page FROM scans WHERE edition_id = ? AND kind = 'booklet_page' ORDER BY page", eid).map((r) => r.page);
   assert.deepStrictEqual(pages, Array.from({ length: pages.length }, (_, i) => i + 1));
   assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, 'scans', String(eid), 'booklet.pdf')));
+  // and once more from the stored originals
+  const again = await require('../lib/scans').redoBooklet(Number(eid));
+  assert.strictEqual(again.pages, pages.length);
+  const pages2 = store.all("SELECT page, original FROM scans WHERE edition_id = ? AND kind = 'booklet_page' ORDER BY page", eid);
+  assert.deepStrictEqual(pages2.map((r) => r.page), pages);
+  for (const r of pages2) assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, 'scans', String(eid), 'orig', r.original)), 'original kept');
 });

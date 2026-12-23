@@ -401,7 +401,7 @@ private fun EditionCard(vm: AppVM, e: Edition) {
             }
         }
         if (e.owned) {
-            val cond = listOfNotNull(e.cond_disc?.let { "Disc ${it.lowercase()}" }, e.cond_case?.let { "Case ${it.lowercase()}" }, e.cond_booklet?.let { "Booklet ${it.lowercase()}" })
+            val cond = listOfNotNull(e.cond_disc?.let { "Disc ${it.lowercase()}" }, listOfNotNull(e.cond_case?.let { "Case ${it.lowercase()}" }, e.case_origin?.takeIf { it.isNotBlank() }?.lowercase()).joinToString(" · ").ifEmpty { null }, e.cond_booklet?.let { "Booklet ${it.lowercase()}" })
             if (cond.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(cond.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = w.sub) }
         } else {
             Spacer(Modifier.height(6.dp))

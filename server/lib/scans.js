@@ -319,6 +319,49 @@ async function buildBookletPdf(editionId) {
   return target;
 }
 
+/**
+ * Makes the booklet again from the stored sheet scans: new outline, new split, new page order.
+ * Pages that did not come from sheet scans (a PDF, single page images) are left as they are.
+ */
+async function redoBooklet(editionId, ctx = { progress() {} }) {
+  const sp = require('./scanproc');
+  const dir = edDir(editionId);
+  const rows = store.all("SELECT * FROM scans WHERE edition_id = ? AND proc IS NOT NULL AND (kind = 'booklet_page' OR (kind = 'front' AND json_extract(proc, '$.fromBooklet') = 1))", editionId)
+    .filter((r) => JSON.parse(r.proc).type === 'booklet_sheet');
+  const originals = [...new Set(rows.filter((r) => r.kind === 'booklet_page').map((r) => r.original))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!originals.length) throw new Error('This edition has no booklet made from sheet scans');
+  const hadFront = rows.some((r) => r.kind === 'front');
+  // keep copies of the originals: deleting the old pages would remove them
+  const tmp = fs.mkdtempSync(path.join(config.tmpDir, 'booklet-'));
+  try {
+    const sheets = [];
+    for (const [i, o] of originals.entries()) {
+      ctx.progress(0.02 + 0.1 * (i / originals.length), `Measuring sheet ${i + 1} of ${originals.length}`);
+      const copy = path.join(tmp, o);
+      fs.copyFileSync(path.join(dir, 'orig', o), copy);
+      const det = await sp.detect(copy);
+      if (sp.typeOf(det) !== 'booklet_sheet') throw new Error(`${o} does not look like a booklet sheet any more`);
+      sheets.push({ file: copy, det });
+    }
+    const pages = await sp.bookletPages(sheets, (m) => ctx.progress(0.5, m));
+    for (const r of rows) deleteScan(r.id);
+    const offset = store.get("SELECT MAX(page) AS m FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", editionId).m || 0;
+    const origCache = new Map();
+    for (const [i, p] of pages.entries()) {
+      ctx.progress(0.85 + 0.12 * (i / pages.length), `Saving page ${p.page}`);
+      const dpi = Math.round(sheets.find((s) => s.file === p.file).det.dpi);
+      await addProcessed(editionId, p.file, 'booklet_page', offset + p.page, p.buffer, p.proc, { dpi, origCache });
+    }
+    const first = pages.find((p) => p.page === 1);
+    if (hadFront && first) await addProcessed(editionId, first.file, 'front', null, first.buffer, { ...first.proc, grey: false, fromBooklet: true }, { dpi: Math.round(sheets[0].det.dpi), origCache });
+    ctx.progress(0.98, 'Making the booklet PDF');
+    await buildBookletPdf(editionId);
+    return { pages: pages.length, sheets: sheets.length };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 function deleteScan(id) {
   const s = store.get('SELECT * FROM scans WHERE id = ?', id);
   if (!s) return;
@@ -329,4 +372,4 @@ function deleteScan(id) {
   store.run('DELETE FROM scans WHERE id = ?', id);
 }
 
-module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };
+module.exports = { barcodeFromScan, classify, isImage, addImage, addProcessed, reprocess, redoBooklet, addBookletPdf, buildBookletPdf, deleteScan, edDir, KIND_ORDER, jpegPdf };

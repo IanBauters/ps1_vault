@@ -77,6 +77,7 @@ async function redumpBarcodes(editionId, force = false) {
 }
 const align = require('./lib/align');
 jobs.register('align', ({ dumpId }, ctx) => align.alignDump(dumpId, ctx));
+jobs.register('booklet-again', ({ editionId }, ctx) => scans.redoBooklet(editionId, ctx));
 jobs.register('align-all', async (_, ctx) => {
   const ds = store.all('SELECT id FROM dumps WHERE verified = 0');
   const out = [];
@@ -327,7 +328,7 @@ app.get('/api/games/:id', (req, res) => {
 });
 
 const GAME_FIELDS = ['title', 'franchise', 'year', 'publisher', 'developer', 'genre', 'notes'];
-const EDITION_FIELDS = ['label', 'region', 'languages', 'serial', 'barcode', 'owned', 'cond_disc', 'cond_case', 'cond_booklet', 'notes', 'game_id'];
+const EDITION_FIELDS = ['label', 'region', 'languages', 'serial', 'barcode', 'owned', 'cond_disc', 'cond_case', 'cond_booklet', 'case_origin', 'notes', 'game_id'];
 function patch(table, fields, rowId, body) {
   const keys = Object.keys(body || {}).filter((k) => fields.includes(k));
   if (!keys.length) return;
@@ -484,6 +485,11 @@ app.post('/api/scans/:id/turn', wrap(async (req, res) => {
     res.status(400).json({ error: e.message });
   }
 }));
+app.post('/api/editions/:id/booklet/again', (req, res) => {
+  const ed = store.get('SELECT g.title FROM editions e JOIN games g ON g.id = e.game_id WHERE e.id = ?', id(req));
+  if (!ed) return res.status(404).json({ error: 'Not found' });
+  res.json({ jobId: jobs.enqueue('booklet-again', `Booklet again: ${ed.title} (${id(req)})`, { editionId: id(req) }) });
+});
 app.post('/api/editions/:id/booklet/order', wrap(async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
   const pages = store.all("SELECT id FROM scans WHERE edition_id = ? AND kind = 'booklet_page'", id(req)).map((r) => r.id);
@@ -905,7 +911,7 @@ app.get('/api/console/player.sig', (req, res) => {
 // Compact list for the phone and Mac apps.
 app.get('/api/collection', (req, res) => {
   const rows = store.all(`SELECT e.id, e.game_id, g.title, g.franchise, g.developer, g.year, e.label, e.region, e.languages, e.serial, e.barcode, e.owned,
-      e.cond_disc, e.cond_case, e.cond_booklet,
+      e.cond_disc, e.cond_case, e.cond_booklet, e.case_origin,
       (SELECT COUNT(*) FROM edition_discs x WHERE x.edition_id = e.id) AS discs,
       (SELECT COUNT(*) FROM edition_discs x JOIN dumps d ON d.id = x.dump_id WHERE x.edition_id = e.id AND d.verified = 1) AS verified_discs,
       (SELECT COUNT(*) FROM scans s WHERE s.edition_id = e.id AND s.kind = 'booklet_page') AS booklet_pages,

@@ -37,6 +37,7 @@ data class Edition(
     val cond_disc: String? = null,
     val cond_case: String? = null,
     val cond_booklet: String? = null,
+    val case_origin: String? = null,
     val discs: Int = 0,
     val verified: Boolean = false,
     val cover: String? = null,

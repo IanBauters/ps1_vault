@@ -2,6 +2,13 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-23: Vault 0.10.3, Android app 0.3.1
+
+- Vault: The vault finds the edge of cream booklet paper by its colour. Before, it used the edge of the print, and pages were cut too small or too large.
+- Vault: **Make the booklet again** on the check screen. The vault makes all booklet pages again from the stored sheet scans (refer to 3.6.3).
+- Vault: New field **Case origin** in the **Condition** panel: **Original**, **New case, original tray** or **Replacement** (refer to 3.8).
+- Android app: The edition card shows the case origin with the condition.
+
 ## 2026-12-23: Vault 0.10.2
 
 - Vault: The vault turns front scans upright by the black PlayStation band. Before, text recognition sometimes turned a front by 90°.
