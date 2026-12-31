@@ -44,4 +44,6 @@ The quality of a rip depends on the drive.
 
 - The vault and the PS1 Disc Tool work with all USB CD and DVD drives.
 - A drive that redumper fully supports gives the best result. Examples are some Plextor, LG and ASUS models.
+- redumper has a list of drives and their firmware. For a drive in this list, the PS1 Disc Tool uses the settings from the list (refer to 4.10).
+- The Plextor PX-S88T with firmware G106 reads in Plextor mode. With firmware 1.06, it reads as a generic drive with a read offset of +98.
 - A generic drive (for example the Pioneer BDR-XS07U) reads data tracks correctly. Its music tracks can start some samples too early or too late. The vault corrects this when it can (refer to 3.4).

@@ -78,6 +78,12 @@ enum Tools {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
+        if path.contains("/tools/") {
+            // a bundled tool finds its own libraries next to it
+            var env = ProcessInfo.processInfo.environment
+            env["DYLD_LIBRARY_PATH"] = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("../lib").standardized.path
+            p.environment = env
+        }
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe

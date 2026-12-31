@@ -80,6 +80,9 @@ struct DriveHeader: View {
                 Text(m.drive?.name.isEmpty == false ? m.drive!.name : "No drive found")
                     .font(.headline)
                 Text(discLine).font(.subheadline).foregroundStyle(.secondary)
+                if let line = m.driveModeLine {
+                    Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                }
             }
             Spacer()
             Button { showVault = true } label: {

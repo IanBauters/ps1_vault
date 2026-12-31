@@ -2,6 +2,16 @@
 
 Each build adds an entry at the top of this record.
 
+## 2026-12-31: PS1 Disc Tool 0.2.5
+
+- PS1 Disc Tool: The app no longer sets all drives to generic. For a drive in the list of redumper, the app uses the settings from that list (refer to 4.10).
+- PS1 Disc Tool: The firmware of a Plextor PX-S88T can be missing from the list. Then the app gives the settings of the model: read offset +98, read method D8, sector order DATA_SUB.
+- PS1 Disc Tool: Other drives, for example the Pioneer BDR-XS07U, read in generic mode as before.
+- PS1 Disc Tool: The line under the drive name shows the firmware, the drive mode and the settings of the last rip.
+- PS1 Disc Tool: After each rip, the app compares the drive settings from the log of redumper with the mode. If they are different, the app keeps the rip on the Mac and does not send it to the vault.
+- PS1 Disc Tool: The report shows the drive mode, the settings that redumper used and the result of the check.
+- PS1 Disc Tool: **Retry bad sectors** reads with the same drive settings as the first rip.
+
 ## 2026-12-23: Vault 0.10.8
 
 These changes come from the second audit of 23 December 2026.

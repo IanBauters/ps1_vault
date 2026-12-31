@@ -33,6 +33,12 @@ final class Model: ObservableObject {
     @Published var simulate = false
     @Published var checkAfter = true
 
+    // how redumper reads the drive (refer to DriveMode.swift)
+    @Published var driveMode: DriveMode?
+    @Published var driveReport: DriveReport?   // what redumper said it used, last rip
+    private var driveList: [DriveListEntry] = []
+    private var ripMode: DriveMode?
+
     private var run: ToolRun?
     private var sectorErrors = 0
     private var timer: Timer?
@@ -40,6 +46,7 @@ final class Model: ObservableObject {
 
     init() {
         refreshDrive()
+        loadDriveList()
         checkVault()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshDrive() }
@@ -49,7 +56,40 @@ final class Model: ObservableObject {
     func refreshDrive() {
         guard running == nil else { return }
         let d = DriveInfo.current()
-        if d != drive { drive = d }
+        if d != drive { drive = d; chooseMode() }
+    }
+
+    /// redumper's own list of drives and firmware, read once at start.
+    private func loadDriveList() {
+        guard let redumper = Tools.url("redumper") else { return }
+        Task.detached { [weak self] in
+            let text = Tools.capture(redumper.path, ["--list-all-drives"])
+            let list = DriveListEntry.parse(text)
+            await MainActor.run {
+                self?.driveList = list
+                self?.chooseMode()
+            }
+        }
+    }
+
+    private func chooseMode() {
+        guard let d = drive, !d.vendor.isEmpty else { driveMode = nil; return }
+        driveMode = DriveMode.choose(for: d, list: driveList)
+    }
+
+    /// What redumper used for this drive at its last rip, kept between launches.
+    var lastSeenSettings: String? {
+        guard let d = drive else { return nil }
+        return UserDefaults.standard.string(forKey: "driveSettings." + DriveMode.key(d.vendor, d.product) + "|" + d.revision)
+    }
+
+    /// One line for the window: the firmware, and how redumper reads this drive.
+    var driveModeLine: String? {
+        guard let d = drive, !d.vendor.isEmpty else { return nil }
+        var parts = ["Firmware \(d.revision.isEmpty ? "?" : d.revision)"]
+        if let m = driveMode { parts.append(m.label) }
+        if let seen = lastSeenSettings { parts.append("last rip: \(seen)") }
+        return parts.joined(separator: " · ")
     }
 
     private func say(_ line: String) {
@@ -92,8 +132,13 @@ final class Model: ObservableObject {
         let dir = ripFolder.appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         say("Ripping \(drive?.name ?? "") \(disk) to \(dir.path)")
-        // drives redumper doesn't know (like the Pioneer): let it work out how this drive returns sectors
-        let args = ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)", "--drive-type=GENERIC", "--auto-detect", "--retries=20", "--overwrite", "--verbose"]
+        // a drive in redumper's list: its own settings. A known model with other firmware: that model's
+        // settings. Any other drive (like the Pioneer): generic, and redumper works out the sector order.
+        chooseMode()
+        let mode = driveMode ?? DriveMode(kind: .generic, arguments: DriveMode.genericArguments, expected: nil, expectedOffset: nil)
+        ripMode = mode
+        say("Drive mode: \(mode.label)")
+        let args = ["disc", "--drive=\(disk)", "--image-path=\(dir.path)", "--image-name=\(name)"] + mode.arguments + ["--retries=20", "--overwrite", "--verbose"]
         say("redumper " + args.joined(separator: " "))
         launch(redumper, args) { [weak self] code in
             guard let self else { return }
@@ -104,7 +149,7 @@ final class Model: ObservableObject {
                 self.finish(false, "The drive refused to read \(self.sectorErrors) sectors: this rip is not usable. The report has the details.")
             } else if code != 0 && self.log.suffix(30).contains(where: { $0.contains("data errors detected") }) {
                 // a few sectors couldn't be read: everything else is saved, so only those need another try
-                self.unfinished = UnfinishedRip(folder: dir.path, name: name, order: order, custom: custom)
+                self.unfinished = UnfinishedRip(folder: dir.path, name: name, order: order, custom: custom, mode: mode)
                 self.finish(false, "\(self.badSectorsLeft() ?? 0) sector\(self.badSectorsLeft() == 1 ? "" : "s") couldn't be read. Clean the disc, then press Retry bad sectors.")
             } else if code == 0 {
                 self.unfinished = nil
@@ -131,6 +176,9 @@ final class Model: ObservableObject {
 
     private func completeRip(folder: URL, name: String, custom: Bool, verifiedCopy: Bool) {
         Task { @MainActor in
+            // did redumper read the drive the way the app asked? If not, keep the rip here and say so.
+            let mode = ripMode
+            let problems = mode.flatMap { m in driveReport.map { $0.problems(for: m) } } ?? []
             var dir = folder
             var final = name
             // redumper's working files: only needed while sectors still have to be read
@@ -146,6 +194,11 @@ final class Model: ObservableObject {
             readRedumperLog(dir.appendingPathComponent("\(final).log"))
             lastRipFolder = dir
             let what = "\(final): \(tracks.count) track\(tracks.count == 1 ? "" : "s")"
+            if !problems.isEmpty {
+                findings.insert(contentsOf: problems.map { "Drive check: " + $0 }, at: 0)
+                finish(false, "Ripped \(what), but redumper didn't read the drive as expected (\(problems.joined(separator: "; "))). The rip stays in \(dir.path) and isn't sent to the vault. The report has the details.")
+                return
+            }
             if vaultLinked && uploadToVault {
                 finish(verifiedCopy, "Ripped \(what). Sending it to the vault…")
                 await send(folder: dir, name: final)
@@ -337,6 +390,7 @@ final class Model: ObservableObject {
         var name: String
         var order: String
         var custom: Bool? = false
+        var mode: DriveMode? = nil   // nil: a rip from before 0.2.5, made in generic mode
     }
 
     /// Kept between launches: you may well quit the app to clean the disc.
@@ -367,8 +421,12 @@ final class Model: ObservableObject {
         say(Tools.capture("/usr/sbin/diskutil", ["unmountDisk", disk]).trimmingCharacters(in: .whitespacesAndNewlines))
         say("Retrying only the sectors that failed, at 4× and up to 100 times each…")
         let place = ["--image-path=\(u.folder)", "--image-name=\(u.name)"]
+        // read the sectors again the same way as the first time
+        let mode = u.mode ?? DriveMode(kind: .generic, arguments: DriveMode.genericArguments, expected: nil, expectedOffset: nil)
+        ripMode = mode
+        let driveArgs = mode.kind == .generic ? ["--drive-type=GENERIC", "--drive-sector-order=\(u.order)"] : mode.arguments
         chain(redumper, [
-            ["refine", "--drive=\(disk)"] + place + ["--drive-type=GENERIC", "--drive-sector-order=\(u.order)", "--speed=4", "--retries=100", "--verbose"],
+            ["refine", "--drive=\(disk)"] + place + driveArgs + ["--speed=4", "--retries=100", "--verbose"],
             ["split"] + place + ["--overwrite"],
             ["hash"] + place,
             ["info"] + place,
@@ -389,6 +447,7 @@ final class Model: ObservableObject {
     func finishAnyway() {
         guard let u = unfinished, let redumper = Tools.url("redumper") else { return }
         start(.rip)
+        ripMode = u.mode
         say("Finishing the rip with the unreadable sectors left empty. This copy can't be Redump verified.")
         let place = ["--image-path=\(u.folder)", "--image-name=\(u.name)"]
         chain(redumper, [
@@ -448,7 +507,11 @@ final class Model: ObservableObject {
             return
         }
         tracks = parseRoms(text)
-        let keys = ["offset", "error", "libcrypt", "protection", "sbi", "c2", "skip", "mismatch", "redump", "audio", "pregap", "warning"]
+        driveReport = DriveReport.parse(text)
+        if let r = driveReport, let d = drive, r.settings != nil {
+            UserDefaults.standard.set(r.short, forKey: "driveSettings." + DriveMode.key(d.vendor, d.product) + "|" + d.revision)
+        }
+        let keys = ["offset", "error", "libcrypt", "protection", "sbi", "c2", "skip", "mismatch", "redump", "audio", "pregap", "warning", "lead-in", "lead-out", "inquiry:", "configuration:"]
         findings = text.split(separator: "\n").map(String.init).filter { l in
             let low = l.lowercased()
             return !l.contains("<rom") && keys.contains { low.contains($0) }
@@ -611,6 +674,9 @@ final class Model: ObservableObject {
         var r = ["PS1 Disc Tool report, \(Date().formatted(date: .complete, time: .standard))",
                  "App \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                  "Drive: \(drive.map { "\($0.name) (firmware \($0.revision)), disc: \($0.discType.isEmpty ? "none" : $0.discType)\($0.blank ? ", blank" : "")" } ?? "none found")",
+                 "Drive mode: \((ripMode ?? driveMode).map { "\($0.label) (\($0.kind.rawValue))" } ?? "none")",
+                 "redumper used: \(driveReport.map { $0.configuration.isEmpty ? "not in the log" : $0.configuration } ?? "no rip yet")",
+                 "Drive check: \(driveCheckLine)",
                  "User is admin: \(Tools.capture("/usr/bin/id", ["-Gn"]).split(separator: " ").contains("admin") ? "yes" : "no")",
                  ""]
         if let outcome { r += ["Outcome: \(outcome)", ""] }
@@ -619,6 +685,12 @@ final class Model: ObservableObject {
         if !findings.isEmpty { r += ["Worth noting:"] + findings.map { "  " + $0 } + [""] }
         r += ["Full log:"] + log
         return r.joined(separator: "\n")
+    }
+
+    private var driveCheckLine: String {
+        guard let m = ripMode, let r = driveReport else { return "no rip yet" }
+        let p = r.problems(for: m)
+        return p.isEmpty ? "as expected" : p.joined(separator: "; ")
     }
 
     func saveReport() {

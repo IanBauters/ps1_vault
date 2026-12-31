@@ -64,7 +64,8 @@ If sectors stay unreadable, you have three options:
 ## 4.6 Reports
 
 1. Click **Copy report** or **Save report to Desktop**.
-2. The report contains the app version, the drive, the result, the checksums and the full log.
+2. The report contains the app version, the drive, the drive mode, the result, the checksums and the full log.
+3. The line **redumper used** shows the drive settings from the log of redumper. The line **Drive check** shows the result of the check in 4.10.
 
 The log of the current rip shows when you click **Show log**. The log opens automatically when a rip fails.
 
@@ -93,3 +94,39 @@ CAUTION: Use a CD-R. Do not burn on a disc that has data that you want to keep.
 | The vault shows **Data verified** and not **Bit-perfect**. | The drive did not read the music tracks at the correct position. | The vault aligns the tracks automatically. Refer to 3.4. |
 | Music tracks show **Differs** after the alignment. | The drive did not read these tracks correctly. | Clean the disc. Rip it again, or use a better drive. |
 | The window is too small for all the controls. | The window size. | Scroll the window. The drive line stays at the top. |
+| The rip ends with "redumper didn't read the drive as expected". | redumper used different drive settings. Refer to 4.10. | Save the report. Look at the lines **Drive mode**, **redumper used** and **Drive check**. |
+| The drive line shows **generic** for a Plextor drive. | The firmware of the drive is not in the list of redumper. | Look at the firmware version under the drive name. Refer to 4.10. |
+
+## 4.10 Drive modes
+
+The app selects how redumper reads the drive. The line under the drive name shows the firmware and the mode.
+
+| Mode | When | What redumper does |
+|---|---|---|
+| **redumper's own settings for this drive** | The drive and its firmware are in the list of redumper. | redumper uses the settings from its list. The app adds no settings. |
+| **Settings for this model** | The model is known, but the firmware is not in the list. At this time, this applies only to the Plextor PX-S88T. | The app gives the settings of the model to redumper. For the PX-S88T: read offset +98, read method D8, sector order DATA_SUB. |
+| **Generic** | The drive is not in the list. An example is the Pioneer BDR-XS07U. | redumper finds the sector order at each rip. |
+
+After the first rip, the line also shows the settings that redumper used, for example "last rip: Generic, offset +98, D8, DATA_SUB".
+
+After each rip, the app compares the settings that redumper used with the mode:
+
+- In the mode of the list, redumper must find the drive and its firmware in the list.
+- In the mode of the model, the type, the read method and the sector order must be the same.
+- If the read offset of the model is known, the read offset must be the same in all modes.
+
+If a check fails, the app keeps the rip on the Mac. The app does not send the rip to the vault. The result and the report show the difference.
+
+### Plextor PX-S88T firmware
+
+| Firmware | Mode | Result |
+|---|---|---|
+| 1.05 | Settings for this model | Correct rips. No Plextor functions. |
+| 1.06 | redumper's own settings (generic) | Correct rips. No Plextor functions. |
+| G106 | redumper's own settings (Plextor) | The drive reports read errors and reads the lead-in and the lead-out. This gives the best rips. |
+
+Firmware 1.06 is an update from Plextor. G106 is a patch of 1.06 from the Redump community.
+
+CAUTION: An incorrect firmware file or an interrupted update can cause permanent damage to the drive. Use only a firmware file for your model.
+
+NOTE: The vault aligns music tracks only if a rip is not bit-perfect (refer to 3.4). A rip in Plextor mode that agrees with Redump does not need an alignment.
